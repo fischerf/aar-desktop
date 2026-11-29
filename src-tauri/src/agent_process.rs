@@ -536,7 +536,8 @@ impl AgentProcess {
             thread::sleep(std::time::Duration::from_millis(50));
         }
         if let Ok(mut c) = child.lock() {
-            let _ = c.kill();
+            // With its children: an agent behind a `.cmd` shim or a launcher.
+            crate::platform::kill_tree(&mut c);
         };
     }
 

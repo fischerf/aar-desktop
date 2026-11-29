@@ -70,6 +70,36 @@ pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     cmd
 }
 
+/// Kill a program the widget started, with everything it started itself.
+///
+/// On Windows that program is often only a wrapper – `cmd.exe` for npm's `.cmd`
+/// shims (`gemini.cmd`, `claude-agent-acp.cmd`), pip's launcher for
+/// `Scripts/aar.exe`, the Python helper that runs npm – and `Child::kill` alone
+/// would leave the real program (and its tool servers) running. Elsewhere
+/// shims are scripts that `exec` their program, so the child is the program.
+pub fn kill_tree(child: &mut std::process::Child) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Stdio;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        // Full path: never a `taskkill` from the working folder or the PATH.
+        let taskkill = std::env::var_os("SystemRoot")
+            .map(|root| Path::new(&root).join("System32").join("taskkill.exe"))
+            .filter(|p| p.is_file());
+        if let Some(taskkill) = taskkill {
+            let _ = Command::new(taskkill)
+                .args(["/T", "/F", "/PID", &child.id().to_string()])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+        }
+    }
+    let _ = child.kill();
+}
+
 /// Variables an AppImage's start script pointed into its own mount (library
 /// paths, GTK/GIO modules, XDG_DATA_DIRS entries): `None` = remove, else the
 /// value without those entries. Programs the widget starts must not load the

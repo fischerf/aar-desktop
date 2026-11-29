@@ -263,7 +263,7 @@ fn run_helper(app: &AppHandle, module: &str, args: &[String], progress: bool, ti
             break Some(st);
         }
         if started.elapsed() > timeout {
-            let _ = child.lock().unwrap().kill();
+            crate::platform::kill_tree(&mut child.lock().unwrap());
             break None;
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -288,8 +288,10 @@ fn run_helper(app: &AppHandle, module: &str, args: &[String], progress: bool, ti
 }
 
 pub fn cancel() {
+    // With its children: the helper runs pip or npm, which must stop too
+    // (their files would stay locked and the half-installed folder with them).
     if let Some(child) = RUNNING.lock().unwrap().as_ref() {
-        let _ = child.lock().unwrap().kill();
+        crate::platform::kill_tree(&mut child.lock().unwrap());
     }
 }
 
