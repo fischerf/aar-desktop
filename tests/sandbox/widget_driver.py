@@ -50,6 +50,9 @@ class Task:
     # Start suggestion to click instead of typing the prompt (its button text).
     chip: str = ""
     reset: Callable[[], None] | None = None
+    # Leave "Programme bedienen" off: the suggestion must ask with its own card
+    # ("Einschalten und loslegen") and start once that is pressed.
+    ask: bool = False
 
 
 def check_wiki(answer: str) -> tuple[bool, str]:
@@ -169,6 +172,7 @@ def check_letter(answer: str) -> tuple[bool, str]:
 TASKS = {
     "sug-news": Task("", check_news, chip="Nachrichten von heute"),
     "sug-paint": Task("", check_paint_chip, "mspaint.exe", chip="In Paint malen"),
+    "sug-paint-ask": Task("", check_paint_chip, "mspaint.exe", chip="In Paint malen", ask=True),
     "sug-downloads": Task("", check_downloads, "", chip="Download-Ordner ansehen", reset=fill_downloads),
     "sug-letter": Task("", check_letter, "", chip="Einladung schreiben"),
     "date": Task("Welches Datum haben wir heute? Antworte nur mit dem Datum.", check_date, ""),
@@ -253,6 +257,42 @@ def shot(hwnd: int, name: str) -> None:
 # --- one task -----------------------------------------------------------------
 
 
+def by_id(root: auto.Control, automation_id: str) -> auto.Control | None:
+    """A button by its HTML id (= AutomationId in the WebView)."""
+    return next(iter(find_all(root, lambda c: c.ControlTypeName == "ButtonControl"
+                              and c.AutomationId == automation_id)), None)
+
+
+def allow_desktop(root: auto.Control, name: str) -> None:
+    """Every conversation starts with "Programme bedienen" off: switch it on like
+    a user (the mouse button in the header, then the card), the user's browser
+    too - the tasks here drive Edge and Paint through the desktop tools."""
+    log(f"[{name}] switch before: {gate_state()}")
+    for open_id, yes_id, what in (("btn-desktop", "btn-desktop-on", "desktop control"),
+                                  ("btn-desktop-browser", "btn-browser-on", "the user's browser")):
+        opener = by_id(root, open_id)
+        if opener is None:
+            log(f"[{name}] no switch for {what} (button {open_id} missing)")
+            return
+        press(opener)
+        press(wait_for(lambda: by_id(root, yes_id), 20, f"the card for {what}"))  # noqa: B023
+        time.sleep(1)
+        log(f"[{name}] {what} switched on: {gate_state()}")
+
+
+def gate_state() -> str:
+    """What the newest gate file says (the conversation on screen): the file the
+    desktop server reads before every tool call."""
+    folder = Path(os.environ["LOCALAPPDATA"]) / "de.aar.ui" / "desktop-gate"
+    files = sorted(folder.glob("*.json"), key=lambda p: p.stat().st_mtime)
+    if not files:
+        return "no gate file"
+    data = json.loads(files[-1].read_text(encoding="utf-8"))
+    blocked = data.get("blocked", {})
+    return (f"enabled={data.get('enabled')} browser={'blocked' if 'msedge' in blocked else 'allowed'} "
+            f"own={'blocked' if any(v == 'own' for v in blocked.values()) else 'OPEN'} files={len(files)}")
+
+
 def run(hwnd: int, name: str, task: Task) -> dict:
     root = auto.ControlFromHandle(hwnd)
     for proc in {"msedge.exe", task.window} - {""}:
@@ -267,6 +307,10 @@ def run(hwnd: int, name: str, task: Task) -> dict:
     box = wait_for(lambda: next(iter(find_all(
         root, lambda c: c.ControlTypeName == "EditControl" and c.IsEnabled
         and c.AutomationId == "input")), None), 180, "an enabled chat input")
+    if task.ask:
+        log(f"[{name}] switch left off: {gate_state()}")
+    else:
+        allow_desktop(root, name)
     before = chat_text(hwnd)
     _started["t"] = time.time()
     if task.chip:
@@ -276,6 +320,14 @@ def run(hwnd: int, name: str, task: Task) -> dict:
                         30, f"the suggestion '{task.chip}'")
         log(f"[{name}] suggestion: {chip.Name}")
         press(chip)
+        if task.ask:
+            yes = wait_for(lambda: by_id(root, "btn-desktop-on"), 20, "the switch-on card")
+            log(f"[{name}] card: {yes.Name!r} before: {gate_state()}")
+            if yes.Name != "Einschalten und loslegen":
+                log(f"[{name}] FAIL card button is {yes.Name!r}")
+            press(yes)
+            time.sleep(1)
+            log(f"[{name}] after the card: {gate_state()}")
     else:
         log(f"[{name}] prompt: {task.prompt}")
         box.GetValuePattern().SetValue(task.prompt)

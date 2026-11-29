@@ -303,6 +303,15 @@ async function ask(app, text, delay = 0) {
 }
 
 const idle = (app) => app.locator("#btn-send:not(.stop)").waitFor({ timeout: 60000 });
+
+/** "Programme bedienen" is off in every new conversation: switch it on (🖱, then the card). */
+async function desktopOn(app, pause = 0) {
+  await app.locator("#btn-desktop").click();
+  await app.locator("#btn-desktop-on").waitFor({ timeout: 20000 });
+  if (pause) await sleep(pause);
+  await app.locator("#btn-desktop-on").click();
+  if (pause) await sleep(pause);
+}
 const want = (name) => !ONLY.length || ONLY.includes(name);
 
 // ---------------------------------------------------------------------------
@@ -318,6 +327,7 @@ function scenes(lang) {
   async function paint() {
     const { browser, page, app } = await open({ lang });
     await openWidget(page, app);
+    await desktopOn(app);
     await ask(app, P.paint);
     await app.locator(".permission:not(.resolved) button.primary").click({ timeout: 20000 });
     await idle(app);
@@ -399,6 +409,7 @@ function scenes(lang) {
     await sleep(1200);
     await openWidget(page, app);
     await sleep(500);
+    await desktopOn(app, 900);
     // CJK is typed per character too, just a bit slower to read
     await ask(app, P.paint, lang === "zh" ? 110 : 45);
     const allow = app.locator(".permission:not(.resolved) button.primary");
