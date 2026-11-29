@@ -50,6 +50,11 @@
     });
   }
 
+  // Desktop control: the switch (token) each session's desktop server was started with.
+  const sessionGates = {};
+  const gateOf = (params) =>
+    (params.mcpServers ?? []).flatMap((m) => m.env ?? []).find((e) => e.name === "WINDOWS_MCP_GATE")?.value;
+
   async function runPrompt(id, sid, text) {
     cancelled = false;
     const low = text.toLowerCase();
@@ -134,6 +139,45 @@
       update(sid, { sessionUpdate: "tool_call_update", toolCallId: tc.toolCallId, status: "completed",
         content: [{ type: "content", content: { type: "text", text: "clicked" } }] });
       answer = "Geklickt.";
+    } else if (low.includes("rechner") || low.includes("bank") || low.includes("mach weiter")) {
+      // Desktop tools as the real server answers them: refused while the user's
+      // switch for this conversation is off (the browser needs its own yes).
+      const gate = window.__shim.gates[sessionGates[sid]] ?? { enabled: false, browser: false };
+      // "… bitte mach weiter" (sent after the user's yes): the task from before.
+      if (!low.includes("mach weiter")) window.__shim.gateTask = low.includes("bank") ? "bank" : "rechner";
+      const browser = window.__shim.gateTask === "bank";
+      const refusal = !gate.enabled
+        ? "Operating programs is switched off for this conversation. [aar:desktop-off]"
+        : browser && !gate.browser
+          ? "The user's own browser is off limits for you in this conversation. [aar:browser-off]"
+          : "";
+      const tc = { toolCallId: `call_gate_${Date.now()}`, title: "windows__list_windows", kind: "read", status: "pending", rawInput: {} };
+      update(sid, { sessionUpdate: "tool_call", ...tc });
+      await sleep(20);
+      update(sid, { sessionUpdate: "tool_call_update", toolCallId: tc.toolCallId, status: refusal ? "failed" : "completed",
+        content: [{ type: "content", content: { type: "text", text: refusal || '100  CalculatorApp.exe  pid=7  "Rechner"' } }] });
+      window.__shim.gateAnswers = [...(window.__shim.gateAnswers ?? []), refusal ? "refused" : "ok"];
+      answer = refusal ? "Das ist gerade ausgeschaltet." : browser ? "Die Seite ist offen." : "Der Rechner ist offen.";
+    } else if (low.includes("fremd")) {
+      // Like another agent than aar: the title is a sentence, there is no
+      // rawInput, and two options share the kind allow_always.
+      const command = low.includes("befehl");
+      const tc = { toolCallId: `call_foreign_${Date.now()}`, title: command ? "Run npm test" : "Edit notes.md",
+        kind: command ? "execute" : "edit", status: "pending" };
+      update(sid, { sessionUpdate: "tool_call", ...tc });
+      const resp = await askClient("session/request_permission", {
+        sessionId: sid, toolCall: tc,
+        options: [
+          { optionId: "yes", kind: "allow_once", name: "Yes" },
+          { optionId: "always_file", kind: "allow_always", name: "Always for notes.md" },
+          { optionId: "always_all", kind: "allow_always", name: "Always for all files" },
+          { optionId: "no", kind: "reject_once", name: "No" },
+        ],
+      });
+      window.__shim.permissionOutcome = resp.result?.outcome;
+      update(sid, { sessionUpdate: "tool_call_update", toolCallId: tc.toolCallId, status: "completed",
+        content: [{ type: "content", content: { type: "text", text: "done" } }] });
+      answer = "Erledigt.";
     } else if (low.includes("programm")) {
       const tc = { toolCallId: "call_app", title: "launch_app", kind: "execute", status: "pending", rawInput: { name_or_path: "excel" } };
       update(sid, { sessionUpdate: "tool_call", ...tc });
@@ -195,9 +239,26 @@
     }
     switch (method) {
       case "initialize":
+        // Another agent chosen in the settings: answer like claude-agent-acp.
+        if (settings.agent === "claude")
+          return agentSay({ jsonrpc: "2.0", id, result: { protocolVersion: 1,
+            agentInfo: { name: "@agentclientprotocol/claude-agent-acp", title: "Claude Agent", version: "0.113.0" },
+            agentCapabilities: { loadSession: true, promptCapabilities: { image: true }, mcpCapabilities: { http: true },
+              sessionCapabilities: { list: {}, delete: {}, close: {}, systemPrompt: { mode: { override: {} } } } } } });
         return agentSay({ jsonrpc: "2.0", id, result: { protocolVersion: 1, agentCapabilities: {} } });
+      case "session/list":
+        return agentSay({ jsonrpc: "2.0", id, result: { sessions: [
+          { sessionId: "cc-1", cwd: params.cwd, title: "Claude: Ordner aufräumen", updatedAt: new Date(Date.now() - 600_000).toISOString() },
+          // Title and date are optional in ACP.
+          { sessionId: "cc-2", cwd: params.cwd },
+        ] } });
+      case "session/delete":
+        window.__shim.agentDeleted = params.sessionId;
+        return agentSay({ jsonrpc: "2.0", id, result: {} });
       case "session/new": {
+        window.__shim.lastNew = params;
         const sid = "s-" + Date.now();
+        sessionGates[sid] = gateOf(params);
         // Like aar: a tool server that cannot start is reported as an agent
         // message *before* the session/new response arrives.
         const broken = (params.mcpServers ?? []).filter((m) => m.name.startsWith("broken"));
@@ -209,6 +270,7 @@
       }
       case "session/load": {
         window.__shim.loads = (window.__shim.loads ?? 0) + 1;
+        sessionGates[params.sessionId] = gateOf(params);
         // Saved conversation: replay it like aar, then answer with its options.
         const saved = savedSessions[params.sessionId];
         if (saved) {
@@ -278,6 +340,9 @@
   if (window.__shimInstalled) installedExt.splice(0, installedExt.length, ...window.__shimInstalled);
   window.__shim.uiLangs = [];
   window.__shim.starts = [];
+  /** Desktop control switches by token (see desktop_gate.rs). */
+  window.__shim.gates = {};
+  let gateCount = 0;
   const aarConfig = {
     path: "C:/Users/Demo/.aar/config.json", found: true, error: null,
     defaultProfile: "qwen3.8", defaultInline: null,
@@ -375,9 +440,21 @@
           return stderr.split("\n").length - 1;
         case "agent_stderr_since":
           return stderr.split("\n").slice(args.mark, -1).join("\n");
+        case "desktop_gate_new": {
+          const token = `gate-${++gateCount}`;
+          window.__shim.gates[token] = { enabled: false, browser: false };
+          return token;
+        }
+        case "desktop_gate_set":
+          if (!window.__shim.gates[args.token]) throw "invalid desktop gate";
+          window.__shim.gates[args.token] = { enabled: args.enabled, browser: args.enabled && args.browser };
+          return null;
         case "agent_mcp_servers": {
-          const out = settings.desktopControl
-            ? [{ name: "windows", command: "C:/Aar/python/python.exe", args: ["-m", "windows_mcp.server"], env: [] }]
+          // Like Rust: the desktop server only on Windows, only with a switch.
+          const desktop = settings.desktopControl && args.gate && (window.__shimPlatform ?? "windows") === "windows";
+          const out = desktop
+            ? [{ name: "windows", command: "C:/Aar/python/python.exe", args: ["-m", "windows_mcp.server"],
+                env: [{ name: "WINDOWS_MCP_GATE", value: args.gate }] }]
             : [];
           for (const m of settings.mcpServers.filter((m) => m.enabled)) {
             if (m.kind === "http") out.push({ type: "http", name: m.id, url: m.url, headers: m.headers });
@@ -500,6 +577,28 @@
           window.__shim.deletedSession = args.id;
           return null;
         }
+        case "agents_detect": {
+          const ready = !!window.__shim.agentInstalled;
+          return window.__shimAgents ?? [
+            { id: "claude", name: "Claude Code", program: "C:\\Users\\Demo\\.local\\bin\\claude.exe", ready, needsAdapter: !ready, login: "terminal", cli: "claude" },
+            { id: "gemini", name: "Gemini CLI", program: "C:\\Users\\Demo\\AppData\\Roaming\\npm\\gemini.cmd", ready: true, needsAdapter: false, login: "terminal", cli: "gemini" },
+          ];
+        }
+        case "agent_install":
+          window.__shim.addonsCancelled = false;
+          for (const line of ["@@STEP npm @agentclientprotocol/claude-agent-acp", "added 12 packages"]) {
+            emit("addons://progress", { line });
+            // In small steps: `addons_cancel` kills the helper at once.
+            for (let waited = 0; waited < (window.__shim.slow ?? 30) && !window.__shim.addonsCancelled; waited += 20) await sleep(20);
+            if (window.__shim.addonsCancelled) return { ok: false, data: null, log: "" };
+          }
+          window.__shim.agentInstalled = args.id;
+          return { ok: true, data: null, log: "" };
+        case "addons_cancel":
+          window.__shim.addonsCancelled = true;
+          return null;
+        case "desktop_rules":
+          return "# Aar Desktop\nYou are Aar.";
         case "notify_user":
           window.__shim.notifications.push({ title: args.title, body: args.body, show: args.show });
           return true;

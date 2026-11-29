@@ -432,12 +432,26 @@ function toolShortName(tc: ToolCallInfo): string {
   return name.split(/__|\./).pop() ?? name;
 }
 
-export function describeTool(tc: ToolCallInfo): { verb: string; detail: string; icon: string } {
+/** `foreign`: the call comes from another agent than aar. */
+export function describeTool(tc: ToolCallInfo, foreign = false): { verb: string; detail: string; icon: string } {
+  if (foreign) return describeForeignTool(tc);
   const name = toolName(tc);
   const short = toolShortName(tc);
   const verb = verbOf(name) ?? verbOf(short) ?? kindVerb(tc.kind) ?? humanize(short || t("tool"));
   const detail = desktopTool(short) ? desktopDetail(short, tc.rawInput) : detailOf(tc.rawInput);
   return { verb, detail, icon: iconOf(tc.kind, short) };
+}
+
+/** A tool call of another agent than aar: its title is a sentence for people
+ * ("Run npm test", "Edit notes.md"), not a tool name to look up or take apart. */
+function describeForeignTool(tc: ToolCallInfo): { verb: string; detail: string; icon: string } {
+  const title = toolName(tc);
+  const short = title.length > 140 ? title.slice(0, 140) + "…" : title;
+  const verb = kindVerb(tc.kind) ?? (short || t("tool"));
+  // What exactly: the input if it names something, else the agent's title – a
+  // permission card must never ask without saying for what.
+  const detail = detailOf(tc.rawInput) || (verb === short ? "" : short);
+  return { verb, detail, icon: iconOf(tc.kind, "") };
 }
 
 function humanize(s: string) {

@@ -1,9 +1,11 @@
 #[macro_use]
 mod i18n;
 mod addons;
+mod agents;
 mod agent_log;
 mod agent_process;
 mod autostart;
+mod desktop_gate;
 mod helpers;
 mod files;
 mod llm_config;
@@ -334,15 +336,27 @@ fn agent_stderr_since(proc_: State<AgentProcess>, mark: u64) -> String {
     proc_.stderr_since(mark)
 }
 
-/// MCP servers to pass to aar with each session: the bundled Windows desktop
-/// server (unless switched off) plus the servers added under Settings → Tools.
+/// MCP servers to pass to the agent with each session: the bundled Windows
+/// desktop server (unless switched off in the settings) plus the servers added
+/// under Settings → Tools.
+///
+/// `gate` (from `desktop_gate_new`) is this conversation's switch for the
+/// desktop server: without one, or with a runtime whose server does not know
+/// the switch, the agent does not get the server at all.
 #[tauri::command]
-fn agent_mcp_servers(app: AppHandle, state: State<AppState>) -> Vec<agent_process::AcpMcpServer> {
+fn agent_mcp_servers(app: AppHandle, state: State<AppState>, gate: Option<String>) -> Vec<agent_process::AcpMcpServer> {
     let s = state.settings.lock().unwrap().clone();
     let Ok(dir) = app.path().resource_dir() else { return vec![] };
     let mut out: Vec<agent_process::AcpMcpServer> = vec![];
-    if s.desktop_control {
-        out.extend(agent_process::bundled_mcp_servers(&dir).into_iter().map(agent_process::AcpMcpServer::Stdio));
+    let gate_file = gate.as_deref().and_then(|t| desktop_gate::path(&app, t));
+    if let (true, Some(file), true) = (s.desktop_control, gate_file, desktop_gate::supported(&dir)) {
+        for mut server in agent_process::bundled_mcp_servers(&dir) {
+            server.env.push(agent_process::EnvVar {
+                name: desktop_gate::GATE_ENV.into(),
+                value: file.to_string_lossy().into_owned(),
+            });
+            out.push(agent_process::AcpMcpServer::Stdio(server));
+        }
     }
     if let Some(photos) = photos::mcp_server(&app, &s) {
         out.push(agent_process::AcpMcpServer::Stdio(photos));
@@ -389,6 +403,40 @@ async fn mcp_install(
         addons::mcp_install(&app, &id, &requirement, runtime.as_deref().unwrap_or("python"), bin.as_deref().unwrap_or(""))
     })
     .await?
+}
+
+// ---- desktop control: switched on per conversation -------------------------
+
+/// A switch for a new conversation (off); its token goes to `agent_mcp_servers`.
+#[tauri::command]
+fn desktop_gate_new(app: AppHandle) -> Result<String, String> {
+    desktop_gate::create(&app)
+}
+
+/// The user's choice: operate programs, and (only then) their own browser too.
+#[tauri::command]
+fn desktop_gate_set(app: AppHandle, token: String, enabled: bool, browser: bool) -> Result<(), String> {
+    desktop_gate::set(&app, &token, enabled, browser)
+}
+
+// ---- other ACP agents ----------------------------------------------------
+
+/// ACP agents found on this computer (Claude Code, Codex, Gemini CLI, …).
+#[tauri::command]
+async fn agents_detect(app: AppHandle) -> Result<Vec<agents::FoundAgent>, String> {
+    blocking(move || agents::detect(&app)).await
+}
+
+/// Install the npm adapter of an agent (progress as `addons://progress`).
+#[tauri::command]
+async fn agent_install(app: AppHandle, id: String) -> Result<addons::HelperResult, String> {
+    blocking(move || agents::install(&app, &id)).await?
+}
+
+/// Desktop rules for agents that take a system prompt from the client.
+#[tauri::command]
+fn desktop_rules(app: AppHandle) -> String {
+    rules::text(&app)
 }
 
 /// Which Python add-ons are installed for (shown in the extensions tab).
@@ -981,6 +1029,8 @@ pub fn run() {
         .manage(AgentProcess::default())
         .setup(|app| {
             let handle = app.handle().clone();
+            // Desktop control starts switched off in every conversation.
+            desktop_gate::purge(&handle);
             let settings = Settings::load(&handle);
             // Until the webview reports the resolved language (auto = Windows language).
             i18n::set_lang(if settings.language.is_empty() { "de" } else { &settings.language });
@@ -1153,6 +1203,11 @@ pub fn run() {
             set_disabled_extensions,
             set_mcp_servers,
             set_allowed_tools,
+            desktop_gate_new,
+            desktop_gate_set,
+            agents_detect,
+            agent_install,
+            desktop_rules,
             list_sessions,
             delete_session,
             notify_user,

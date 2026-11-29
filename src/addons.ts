@@ -1547,3 +1547,144 @@ export class AddonsView {
     }
   }
 }
+
+// ---------------------------------------------------------------------------
+// Starter set: tool servers the setup wizard offers right away
+// ---------------------------------------------------------------------------
+
+/** Catalog servers offered at setup, with wording for people who have never
+ * heard of a "tool server" (the catalog's own text where none is given). */
+const STARTER: Array<{ id: string; title?: L3; desc?: L3 }> = [
+  {
+    id: "chrome-devtools",
+    title: { de: "Im Internet nachsehen", en: "Look things up on the web", zh: "上网查资料" },
+    desc: {
+      de: "Aar öffnet Webseiten in einem eigenen Browserfenster – ohne deine Anmeldungen und Passwörter.",
+      en: "Aar opens web pages in a browser window of its own – without your sign-ins and passwords.",
+      zh: "Aar 在自己的浏览器窗口中打开网页 – 不使用你的登录状态和密码。",
+    },
+  },
+  { id: "memory" },
+  { id: "time" },
+  { id: "markitdown" },
+];
+
+const NO_BROWSER: L3 = {
+  de: "Dafür muss Google Chrome oder Microsoft Edge installiert sein.",
+  en: "This needs Google Chrome or Microsoft Edge to be installed.",
+  zh: "需要先安装 Google Chrome 或 Microsoft Edge。",
+};
+
+export interface StarterTool {
+  id: string;
+  title: string;
+  desc: string;
+  /** Download hints ("about 150 MB", "needs Node.js …"); "" = none. */
+  note: string;
+  /** Already set up. */
+  present: boolean;
+  /** Why it cannot be set up on this PC ("" = it can). */
+  missing: string;
+}
+
+/** The starter set with what is already there (in the current UI language). */
+export async function starterTools(): Promise<StarterTool[]> {
+  const settings = await invoke<AddonSettings>("get_settings").catch(() => ({}) as AddonSettings);
+  const browsers = await invoke<Browsers>("mcp_browsers").catch(() => ({ edge: null, chrome: null }));
+  const out: StarterTool[] = [];
+  for (const s of STARTER) {
+    const c = MCP_CATALOG.find((x) => x.id === s.id);
+    if (!c) continue;
+    const needsBrowser = c.id === "chrome-devtools" && !browsers.edge && !browsers.chrome;
+    out.push({
+      id: c.id,
+      title: tr3(s.title ?? c.title),
+      desc: tr3(s.desc ?? c.desc),
+      note: c.warnings.filter((w) => w.level === "info").map(tr3).join(" "),
+      present: (settings.mcpServers ?? []).some((x) => x.catalog === c.id),
+      missing: needsBrowser ? tr3(NO_BROWSER) : "",
+    });
+  }
+  return out;
+}
+
+/** Add and install the starter tools `ids` (those not set up yet) with their
+ * default settings. `onProgress` gets the tool being installed and pip/npm
+ * output lines; `aborted` is asked between tools (the running install is
+ * stopped with `addons_cancel`). Returns the titles that could not be
+ * installed – they stay under Settings → Tools for another try, unless the
+ * user stopped the setup. */
+export async function installStarterTools(
+  ids: string[],
+  onProgress: (title: string, line: string) => void,
+  aborted: () => boolean = () => false,
+): Promise<string[]> {
+  const settings = await invoke<AddonSettings>("get_settings");
+  const browsers = await invoke<Browsers>("mcp_browsers").catch(() => ({ edge: null, chrome: null }));
+  const servers = (settings.mcpServers ?? []).map((x) => ({ ...x }));
+  const added: Array<{ server: UserMcpServer; title: string }> = [];
+  for (const id of ids) {
+    const c = MCP_CATALOG.find((x) => x.id === id);
+    if (!c || !STARTER.some((s) => s.id === id) || servers.some((x) => x.catalog === id)) continue;
+    let sid = slugify(c.id);
+    for (let n = 2; RESERVED_IDS.includes(sid) || servers.some((x) => x.id === sid); n++) sid = `${slugify(c.id)}-${n}`;
+    const server: UserMcpServer = {
+      id: sid,
+      label: tr3(c.title),
+      kind: "package",
+      enabled: true,
+      catalog: c.id,
+      package: "",
+      script: "",
+      command: "",
+      args: [],
+      env: [],
+      url: "",
+      headers: [],
+    };
+    applyCatalog(server, c, defaultsFor(c, browsers));
+    servers.push(server);
+    added.push({ server, title: tr3(STARTER.find((s) => s.id === id)?.title ?? c.title) });
+  }
+  if (!added.length) return [];
+  await invoke("set_mcp_servers", { servers });
+
+  let current = "";
+  const unlisten = await listen<{ line: string }>("addons://progress", (e) => onProgress(current, e.payload.line));
+  const failed: string[] = [];
+  const dropped: string[] = [];
+  try {
+    for (const { server, title } of added) {
+      if (aborted()) {
+        dropped.push(server.id);
+        continue;
+      }
+      current = title;
+      onProgress(title, "");
+      let ok = false;
+      try {
+        const res = await invoke<HelperResult>("mcp_install", {
+          id: server.id,
+          requirement: server.package,
+          runtime: server.kind === "node" ? "node" : "python",
+          bin: server.kind === "node" ? server.script : "",
+        });
+        ok = res.ok;
+      } catch {
+        ok = false;
+      }
+      if (ok) continue;
+      // Stopped by the user: not wanted (now); failed: kept for another try.
+      if (aborted()) dropped.push(server.id);
+      else failed.push(title);
+    }
+  } finally {
+    unlisten();
+  }
+  if (dropped.length) {
+    const now = await invoke<AddonSettings>("get_settings").catch(() => settings);
+    const kept = (now.mcpServers ?? servers).filter((x) => !dropped.includes(x.id));
+    await invoke("set_mcp_servers", { servers: kept }).catch(() => undefined);
+  }
+  return failed;
+}

@@ -359,6 +359,28 @@ pub fn mcp_install(app: &AppHandle, id: &str, requirement: &str, runtime: &str, 
     Ok(r)
 }
 
+/// `npm install` of `spec` into `dir` with the portable Node.js (fetched first
+/// if needed); `dir/launch.json` then names the file of `bin` to start. Used for
+/// the ACP adapters of other agents (`agents.rs`).
+pub fn npm_install(app: &AppHandle, dir: &Path, spec: &str, bin: &str) -> Result<HelperResult, String> {
+    if !valid_npm_spec(spec) || !valid_npm_spec(bin) {
+        return Err(format!("invalid package: {spec}"));
+    }
+    remove_dir(dir).map_err(|e| {
+        trf!(
+            "Der alte Ordner wird noch benutzt. Bitte die Einstellungen schließen (Aar startet neu) und es dann noch einmal versuchen. ({e})",
+            "The old folder is still in use. Please close the settings (Aar restarts) and then try again. ({e})",
+            "旧文件夹仍在使用中。请关闭设置（Aar 会重新启动），然后再试一次。（{e}）"
+        )
+    })?;
+    let args = vec!["install".into(), dir.to_string_lossy().into_owned(), spec.into(), bin.into()];
+    let r = run_helper(app, "aar_desktop.node", &args, true, Duration::from_secs(1800))?;
+    if !r.ok {
+        let _ = remove_dir(dir);
+    }
+    Ok(r)
+}
+
 /// Marks a server folder that could not be deleted yet (files still in use by
 /// the running aar session, e.g. loaded `.pyd`); deleted at the next aar start.
 const REMOVE_MARKER: &str = ".aar-remove";

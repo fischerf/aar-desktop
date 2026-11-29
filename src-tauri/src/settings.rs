@@ -7,6 +7,15 @@ use tauri::{AppHandle, Manager};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
+    /// Which agent the widget talks to: empty = aar (bundled or own), an id of
+    /// `agents::PRESETS` (Claude Code, Codex, …) or `custom` = `custom_command`
+    /// with `custom_args` as they are (no aar flags or environment).
+    pub agent: String,
+    /// The user's own ACP program for `agent = "custom"` – separate from
+    /// `agent_command`, which is always aar (also the Python behind it runs
+    /// the widget's helpers and tool servers).
+    pub custom_command: String,
+    pub custom_args: Vec<String>,
     /// Executable that speaks ACP over stdio. Empty = automatic (bundled
     /// runtime next to the app, else `aar` from PATH).
     pub agent_command: String,
@@ -68,6 +77,9 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            agent: String::new(),
+            custom_command: String::new(),
+            custom_args: vec![],
             // Empty = automatic: bundled runtime, else `aar` from PATH.
             agent_command: String::new(),
             agent_args: vec!["acp".into()],
@@ -265,6 +277,12 @@ impl Settings {
         })
     }
 
+    /// Another ACP agent instead of aar (preset id or `custom`).
+    pub fn foreign_agent(&self) -> Option<&str> {
+        let a = self.agent.trim();
+        (!a.is_empty() && a != "aar").then_some(a)
+    }
+
     /// The active custom provider when `provider` is `custom:<id>`.
     pub fn selected_custom_provider(&self) -> Option<&CustomProvider> {
         let id = self.provider.trim().strip_prefix("custom:")?;
@@ -409,6 +427,20 @@ mod tests {
             s.effective_args()[5..],
             ["--context-window".to_string(), "16384".to_string()]
         );
+    }
+
+    #[test]
+    fn own_acp_program_is_kept_apart_from_aars() {
+        let s = Settings::parse(r#"{"agent":"custom","customCommand":"gemini","customArgs":["--acp"]}"#).expect("loads");
+        assert_eq!(s.foreign_agent(), Some("custom"));
+        assert_eq!(s.custom_command, "gemini");
+        assert_eq!(s.custom_args, ["--acp"]);
+        // aar's program (and with it the Python of the helpers) is untouched.
+        assert!(s.agent_command.is_empty());
+        assert_eq!(s.agent_args, ["acp"]);
+        assert_eq!(Settings::default().foreign_agent(), None);
+        let aar = Settings { agent: " aar ".into(), ..Settings::default() };
+        assert_eq!(aar.foreign_agent(), None);
     }
 
     #[test]

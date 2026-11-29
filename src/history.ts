@@ -12,6 +12,7 @@ const t = strings({
     loading: "Lade …",
     current: "aktuell",
     imageOnly: "(Bild)",
+    untitled: "(ohne Titel)",
     remove: "Löschen",
     confirmRemove: "Wirklich löschen?",
     today: "heute, {time}",
@@ -25,6 +26,7 @@ const t = strings({
     loading: "Loading …",
     current: "current",
     imageOnly: "(image)",
+    untitled: "(untitled)",
     remove: "Delete",
     confirmRemove: "Really delete?",
     today: "today, {time}",
@@ -38,6 +40,7 @@ const t = strings({
     loading: "加载中…",
     current: "当前",
     imageOnly: "（图片）",
+    untitled: "（无标题）",
     remove: "删除",
     confirmRemove: "确定删除？",
     today: "今天 {time}",
@@ -48,7 +51,7 @@ const t = strings({
 
 export const historyText = t;
 
-interface SessionEntry {
+export interface SessionEntry {
   id: string;
   title: string;
   modifiedMs: number;
@@ -62,12 +65,21 @@ export interface HistoryHost {
   current(): string | null;
   /** The shown conversation was deleted. */
   deletedCurrent(): void;
+  /** Another agent than aar: its own list (ACP session/list) instead of aar's
+   * files; null = aar. */
+  list(): Promise<SessionEntry[]> | null;
+  /** Delete a conversation via the agent (ACP session/delete); null = aar's files. */
+  remove(id: string): Promise<void> | null;
+  /** Show 🗑 (another agent may not be able to delete). */
+  canDelete(): boolean;
 }
 
 const $ = (id: string) => document.getElementById(id)!;
 
 export class HistoryView {
   private open = false;
+  /** The list comes from another agent (ACP session/list), not from aar's files. */
+  private fromAgent = false;
 
   constructor(private host: HistoryHost) {
     $("btn-history-back").addEventListener("click", () => this.close());
@@ -90,7 +102,9 @@ export class HistoryView {
     list.textContent = t("loading");
     let entries: SessionEntry[] = [];
     try {
-      entries = await invoke<SessionEntry[]>("list_sessions");
+      const own = this.host.list();
+      this.fromAgent = own !== null;
+      entries = own ? await own : await invoke<SessionEntry[]>("list_sessions");
     } catch (e) {
       list.textContent = t("failed", { error: String(e) });
       return;
@@ -135,10 +149,14 @@ export class HistoryView {
       open.dataset.session = e.id;
       const title = document.createElement("span");
       title.className = "history-title";
-      title.textContent = e.title || t("imageOnly");
+      // aar's title is the first question (none = it was only a picture);
+      // another agent may simply not name its conversations.
+      title.textContent = e.title || t(this.fromAgent ? "untitled" : "imageOnly");
       const when = document.createElement("span");
       when.className = "history-when";
-      when.textContent = e.id === current ? `${formatWhen(e.modifiedMs)} · ${t("current")}` : formatWhen(e.modifiedMs);
+      // No date from the agent: none shown (not 1970).
+      const date = e.modifiedMs > 0 ? formatWhen(e.modifiedMs) : "";
+      when.textContent = [date, e.id === current ? t("current") : ""].filter(Boolean).join(" · ");
       open.append(title, when);
       open.addEventListener("click", () => {
         this.close();
@@ -148,6 +166,7 @@ export class HistoryView {
       del.type = "button";
       del.className = "icon-btn history-delete";
       del.textContent = "🗑";
+      del.hidden = !this.host.canDelete();
       del.title = t("remove");
       del.setAttribute("aria-label", t("remove"));
       del.addEventListener("click", async () => {
@@ -158,7 +177,7 @@ export class HistoryView {
           return;
         }
         try {
-          await invoke("delete_session", { id: e.id });
+          await (this.host.remove(e.id) ?? invoke("delete_session", { id: e.id }));
           row.remove();
           if (e.id === this.host.current()) this.host.deletedCurrent();
           if (!list.querySelector(".history-item")) this.render([]);

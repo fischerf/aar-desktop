@@ -79,6 +79,23 @@ export interface SessionInfo {
   configOptions: ConfigOption[];
 }
 
+/** What the agent said it can do (ACP `initialize` → `agentCapabilities`). */
+export interface AgentCapabilities {
+  loadSession?: boolean;
+  promptCapabilities?: { image?: boolean; embeddedContext?: boolean };
+  mcpCapabilities?: { http?: boolean; sse?: boolean };
+  sessionCapabilities?: { list?: object; delete?: object; close?: object; systemPrompt?: object; [k: string]: unknown };
+  [k: string]: unknown;
+}
+
+/** One entry of ACP `session/list`. */
+export interface AcpSessionInfo {
+  sessionId: string;
+  cwd?: string;
+  title?: string | null;
+  updatedAt?: string | null;
+}
+
 export type StopReason = "end_turn" | "max_tokens" | "max_turn_requests" | "refusal" | "cancelled" | string;
 
 interface Pending {
@@ -108,13 +125,25 @@ export class AcpClient {
   running = false;
   /** aar version from the initialize answer ("" if it did not say). */
   agentVersion = "";
+  /** Agent name/title from the initialize answer (e.g. "aar", "Claude Agent"). */
+  agentName = "";
+  agentTitle = "";
+  caps: AgentCapabilities = {};
+  /** The settings name another agent than aar (preset or own program). */
+  private foreign = false;
 
   constructor(private handlers: AcpHandlers) {}
 
-  async start(): Promise<void> {
+  /** `foreign`: the settings start another agent than aar. */
+  async start(foreign = false): Promise<void> {
     // Until the new generation is known, nothing (e.g. the exit of a process
     // this start replaces) may count as an event of the running agent.
     this.generation = -1;
+    // Nothing of the replaced agent may describe the new one (a start that
+    // fails never gets to `initialize`).
+    this.foreign = foreign;
+    this.agentVersion = this.agentName = this.agentTitle = "";
+    this.caps = {};
     await this.dispose();
     // Requests to the replaced process never get an answer.
     this.failAll(new Error(pick("Agent neu gestartet", "Agent restarted", "代理已重新启动")));
@@ -132,7 +161,11 @@ export class AcpClient {
     this.generation = await invoke<number>("agent_start");
     this.running = true;
 
-    const init = await this.request<{ protocolVersion: number; agentInfo?: { title?: string; version?: string } }>(
+    const init = await this.request<{
+      protocolVersion: number;
+      agentInfo?: { name?: string; title?: string; version?: string };
+      agentCapabilities?: AgentCapabilities;
+    }>(
       "initialize",
       {
         protocolVersion: 1,
@@ -142,6 +175,9 @@ export class AcpClient {
       60_000,
     );
     this.agentVersion = init.agentInfo?.version ?? "";
+    this.agentName = init.agentInfo?.name ?? "";
+    this.agentTitle = init.agentInfo?.title ?? "";
+    this.caps = init.agentCapabilities ?? {};
     if (init.protocolVersion !== 1) {
       throw new Error(
         pick("Nicht unterstützte ACP-Version {v}", "Unsupported ACP version {v}", "不支持的 ACP 版本 {v}", {
@@ -166,25 +202,69 @@ export class AcpClient {
 
   // -- sessions -------------------------------------------------------------
 
-  async newSession(cwd: string, mcpServers: McpServer[] = []): Promise<SessionInfo> {
-    const r = await this.request<{ sessionId: string; configOptions?: ConfigOption[] }>("session/new", {
-      cwd,
-      mcpServers,
-    });
+  /** aar: what the settings start unless they name another agent – or an own
+   * program that introduces itself as aar. Not what the agent leaves out:
+   * `agentInfo` is optional, and a silent agent is not aar. */
+  get isAar(): boolean {
+    return !this.foreign || this.agentName === "aar";
+  }
+
+  /** The agent takes a system prompt from the client (ACP `sessionCapabilities.systemPrompt`). */
+  get takesSystemPrompt(): boolean {
+    return !!this.caps.sessionCapabilities?.systemPrompt;
+  }
+
+  /** Parameters shared by session/new and session/load: tool servers the agent
+   * can run (HTTP only when it says so) and the widget's rules, if it takes them. */
+  private sessionParams(cwd: string, mcpServers: McpServer[], systemPrompt: string) {
+    // aar runs HTTP tool servers even without saying so.
+    const http = this.isAar || !!this.caps.mcpCapabilities?.http;
+    const params: Record<string, unknown> = { cwd, mcpServers: mcpServers.filter((m) => http || !("type" in m)) };
+    if (systemPrompt.trim() && this.takesSystemPrompt) {
+      params.systemPrompt = { mode: "append", content: [{ type: "text", text: systemPrompt }] };
+    }
+    return params;
+  }
+
+  async newSession(cwd: string, mcpServers: McpServer[] = [], systemPrompt = ""): Promise<SessionInfo> {
+    const r = await this.request<{ sessionId: string; configOptions?: ConfigOption[] }>(
+      "session/new",
+      this.sessionParams(cwd, mcpServers, systemPrompt),
+    );
     return { sessionId: r.sessionId, configOptions: r.configOptions ?? [] };
   }
 
   /** Resume a saved session; history is replayed via session/update. Null if unknown. */
-  async loadSession(sessionId: string, cwd: string, mcpServers: McpServer[] = []): Promise<SessionInfo | null> {
+  async loadSession(sessionId: string, cwd: string, mcpServers: McpServer[] = [], systemPrompt = ""): Promise<SessionInfo | null> {
     const r = await this.request<{ configOptions?: ConfigOption[]; modes?: unknown } | null>("session/load", {
       sessionId,
-      cwd,
-      mcpServers,
+      ...this.sessionParams(cwd, mcpServers, systemPrompt),
     });
-    // aar answers an unknown session with `{}` (spec: null); a real load
-    // always carries the session's modes/config options.
-    if (r === null || (r.configOptions === undefined && r.modes === undefined)) return null;
-    return { sessionId, configOptions: r.configOptions ?? [] };
+    // aar answers an unknown session with `{}` or null; a real load always
+    // carries the session's modes/config options. Other agents report an
+    // unknown session as an error, and null is a plain "loaded" there.
+    if (this.isAar && (r === null || (r.configOptions === undefined && r.modes === undefined))) return null;
+    return { sessionId, configOptions: r?.configOptions ?? [] };
+  }
+
+  /** Saved conversations via ACP `session/list` (agents other than aar), all pages. */
+  async listSessions(cwd: string): Promise<AcpSessionInfo[]> {
+    const out: AcpSessionInfo[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 20; page++) {
+      const r = await this.request<{ sessions?: AcpSessionInfo[]; nextCursor?: string | null }>("session/list", {
+        cwd,
+        ...(cursor ? { cursor } : {}),
+      });
+      out.push(...(r?.sessions ?? []));
+      if (!r?.nextCursor) break;
+      cursor = r.nextCursor;
+    }
+    return out;
+  }
+
+  async deleteSession(sessionId: string): Promise<void> {
+    await this.request("session/delete", { sessionId });
   }
 
   /** Send a prompt; `images` (base64, e.g. attached photos) go along as ACP image blocks. */
@@ -201,7 +281,7 @@ export class AcpClient {
   /** Free a session we leave (aar stops its tool servers, a running prompt is
    * cancelled and saved). Best effort: older agents may not know the method. */
   closeSession(sessionId: string) {
-    if (!this.running) return;
+    if (!this.running || !(this.isAar || this.caps.sessionCapabilities?.close)) return;
     void this.request("session/close", { sessionId }, 30_000).catch((e) => console.warn("session/close failed", e));
   }
 

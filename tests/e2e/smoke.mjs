@@ -111,6 +111,84 @@ async function run(colorScheme) {
   // Windows desktop control: MCP server passed with the session, plain-language card.
   const newSess = await page.evaluate(() => window.__shim.sent.find((m) => m.method === "session/new"));
   check(newSess?.params?.mcpServers?.[0]?.name === "windows", "windows MCP server passed in session/new");
+  check(newSess?.params?.mcpServers?.[0]?.env?.some((e) => e.name === "WINDOWS_MCP_GATE"), "desktop server gets this conversation's switch");
+
+  // "Programme bedienen" is off until the user switches it on, per conversation.
+  const gateState = () => page.evaluate(() => {
+    const sid = localStorage.getItem("aar-ui:last-session");
+    const sent = window.__shim.sent.filter((m) => m.method === "session/new" || m.method === "session/load");
+    const env = sent.at(-1).params.mcpServers.flatMap((m) => m.env ?? []).find((e) => e.name === "WINDOWS_MCP_GATE");
+    return { sid, ...window.__shim.gates[env?.value] };
+  });
+  check(await page.isVisible("#btn-desktop") && await page.isHidden("#desktop-bar"), "desktop control: button shown, off at first");
+  check((await gateState()).enabled === false, "desktop control: switch starts off");
+  // The agent runs into the switch: the card offers it, and a yes lets the agent go on.
+  await page.fill("#input", "Öffne den Rechner");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(".desktop-ask:not(.resolved)");
+  check((await page.innerText(".desktop-ask:not(.resolved) .q")).includes("möchte Programme"), "refused desktop tool: card offers the switch");
+  check((await page.innerText(".desktop-ask:not(.resolved) .note")).includes("fragt weiterhin"), "desktop card: aar still asks before changes");
+  await page.screenshot({ path: `${OUT}/desktop-ask-${colorScheme}.png` });
+  await page.click("#btn-desktop-on");
+  await page.waitForFunction(() => window.__shim.gateAnswers?.at(-1) === "ok");
+  await page.waitForFunction(() => !document.querySelector("#btn-send.stop"));
+  check((await gateState()).enabled === true && (await gateState()).browser === false, "desktop control switched on, browser still blocked");
+  check((await page.locator(".msg.user").last().innerText()).includes("bitte mach weiter"), "after the yes the agent is told to continue");
+  check(await page.isVisible("#desktop-bar") && (await page.innerText("#desktop-bar-text")).includes("Programme bedienen")
+    && (await page.getAttribute("#btn-desktop", "aria-pressed")) === "true", "desktop control: bar shows it is on");
+  // The user's own browser needs a second yes.
+  await page.fill("#input", "Sieh in meiner Bank nach");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(".desktop-ask:not(.resolved)");
+  check((await page.innerText(".desktop-ask:not(.resolved) .q")).includes("deinen Browser"), "browser refused: card offers the browser");
+  await page.waitForFunction(() => !document.querySelector("#btn-send.stop"));
+  await page.click("#btn-desktop-no");
+  check((await gateState()).browser === false && await page.locator(".desktop-ask:not(.resolved)").count() === 0, "browser: 'not now' keeps it blocked");
+  await page.click("#btn-desktop-browser");
+  await page.waitForSelector(".desktop-ask:not(.resolved)");
+  check((await page.innerText(".desktop-ask:not(.resolved) .ask-text")).includes("Anmeldungen"), "browser card warns about the sign-ins");
+  await page.click("#btn-browser-on");
+  await page.waitForFunction(() => document.querySelector("#desktop-bar-text").textContent.includes("Browser"));
+  check((await gateState()).browser === true, "browser allowed for this conversation");
+  await page.screenshot({ path: `${OUT}/desktop-bar-${colorScheme}.png` });
+  await page.click("#btn-desktop-browser");
+  check((await gateState()).browser === false && (await gateState()).enabled === true, "browser blocked again with one click");
+  // One click switches everything off (takes effect at the agent's next tool call).
+  await page.click("#btn-desktop-off");
+  check((await gateState()).enabled === false && await page.isHidden("#desktop-bar"), "desktop control switched off with one click");
+  // A desktop tool that needs permission while it is off: the switch is offered, not the click.
+  const permBefore = await page.locator(".permission:not(.desktop-ask)").count();
+  await page.fill("#input", "klick auf Start");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(".desktop-ask:not(.resolved)");
+  await page.waitForFunction(() => !document.querySelector("#btn-send.stop"));
+  check(await page.locator(".permission:not(.desktop-ask)").count() === permBefore
+    && (await page.evaluate(() => window.__shim.permissionOutcome))?.optionId === "reject_once", "desktop off: no permission card for a click, request denied");
+  await page.click("#btn-desktop-no");
+  // A new conversation starts off again.
+  await page.click("#btn-desktop");
+  await page.click("#btn-desktop-on");
+  check((await gateState()).enabled === true, "header button: card, then on");
+  const oldGate = await gateState();
+  await page.click("#btn-new");
+  await page.waitForFunction((old) => localStorage.getItem("aar-ui:last-session") !== old, oldGate.sid);
+  await page.waitForSelector("#suggestions button");
+  check((await gateState()).enabled === false && await page.isHidden("#desktop-bar"), "new conversation: desktop control is off again");
+  check((await page.evaluate(() => Object.values(window.__shim.gates).filter((g) => g.enabled).length)) === 0, "left conversation: its switch went off");
+  // The Paint suggestion needs it: a yes switches on and starts.
+  await page.locator("#suggestions button", { hasText: "Paint" }).click();
+  await page.waitForSelector(".desktop-ask:not(.resolved)");
+  check(await page.locator(".msg.user").count() === 0, "Paint suggestion: nothing sent before the yes");
+  check((await page.innerText("#btn-desktop-on")) === "Einschalten und loslegen", "Paint suggestion: yes starts right away");
+  await page.click("#btn-desktop-on");
+  await page.waitForFunction(() => document.querySelectorAll(".msg.user").length === 1);
+  await page.waitForFunction(() => !document.querySelector("#btn-send.stop"));
+  check((await gateState()).enabled === true, "Paint suggestion: switched on");
+  // A fresh conversation for the tests below (desktop control off again).
+  const paintSid = (await gateState()).sid;
+  await page.click("#btn-new");
+  await page.waitForFunction((old) => localStorage.getItem("aar-ui:last-session") !== old, paintSid);
+  await page.waitForSelector("#suggestions button");
   await page.fill("#input", "Öffne das Programm Excel");
   await page.keyboard.press("Enter");
   await page.waitForSelector(".permission:not(.resolved)");
@@ -203,6 +281,8 @@ async function run(colorScheme) {
     await page.fill("#input", text);
     await page.keyboard.press("Enter");
   };
+  await page.click("#btn-desktop");
+  await page.click("#btn-desktop-on");
   await clickTurn("klick auf den Bleistift");
   await page.waitForSelector(".permission:not(.resolved)");
   await page.click(".permission:not(.resolved) button[data-scope=always]");
@@ -260,6 +340,8 @@ async function run(colorScheme) {
   check((await page.locator(".msg.user").allInnerTexts()).join("|") === "Wie steht die NVIDIA-Aktie?", "old conversation replayed");
   check((await page.evaluate(() => localStorage.getItem("aar-ui:last-session"))) === "old-1", "continued conversation remembered");
   // Conversation grants belong to their conversation.
+  await page.click("#btn-desktop");
+  await page.click("#btn-desktop-on");
   await clickTurn("klick fünf");
   await page.waitForSelector(".permission:not(.resolved)");
   await page.click(".permission:not(.resolved) button.primary");
@@ -416,6 +498,11 @@ async function run(colorScheme) {
   await page.click("#btn-settings-save");
   await page.waitForTimeout(300);
 
+  // The starter tools (offered by the wizard) are tested on a fresh PC below.
+  const noStarterTools = async () => {
+    await page.waitForSelector("#setup-tools-list input");
+    await page.evaluate(() => document.querySelectorAll("#setup-tools-list input").forEach((c) => (c.checked = false)));
+  };
   // Setup wizard: strong GPU -> qwen3.8 recommended (already present -> "Übernehmen").
   await page.click("#btn-settings");
   await page.waitForSelector("#settings:not([hidden])");
@@ -458,6 +545,7 @@ async function run(colorScheme) {
   check((await page.inputValue("#setup-model")) === "gemma4:e4b", "wizard recommends gemma4:e4b for CPU-only PC");
   check((await page.innerText("#step-ollama .d")).includes("automatisch installiert"), "wizard announces Ollama install");
   const startsBeforeSetup = await page.evaluate(() => window.__shim.starts.length);
+  await noStarterTools();
   await page.click("#btn-setup-start");
   await page.waitForSelector("#step-pull[data-state=active]");
   await page.screenshot({ path: `${OUT}/setup-progress-${colorScheme}.png` });
@@ -485,6 +573,7 @@ async function run(colorScheme) {
   await page.click("#btn-setup-cloud-test");
   await page.waitForSelector("#setup-cloud-test-result.ok");
   const startsBeforeCloudSetup = await page.evaluate(() => window.__shim.starts.length);
+  await noStarterTools();
   await page.click("#btn-setup-start");
   await page.waitForFunction((n) => window.__shim.starts.length > n, startsBeforeCloudSetup);
   const cloudSetupStart = await page.evaluate(() => window.__shim.starts.at(-1));
@@ -742,6 +831,32 @@ await run("light");
   check(await page.locator("#setup:not([hidden])").count() === 1, "first run opens setup wizard automatically");
   check(await page.locator("#app.collapsed").count() === 0, "first run expands the bubble");
   await page.screenshot({ path: `${OUT}/first-run.png` });
+  // The wizard offers web, memory, time and documents right away.
+  await page.waitForSelector("#setup-tools-list input");
+  const offered = await page.locator("#setup-tools-list input").evaluateAll((els) => els.map((c) => `${c.value}:${c.checked}`));
+  check(offered.join(" ") === "chrome-devtools:true memory:true time:true markitdown:true", `first run: starter tools offered: ${offered.join(" ")}`);
+  check((await page.innerText("#setup-tools-list")).includes("Im Internet nachsehen"), "starter tools in plain words");
+  await page.locator("#setup-tools").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${OUT}/first-run-tools.png` });
+  await page.uncheck("#setup-tools-list input[value=markitdown]");
+  await page.click("#setup-tab-cloud");
+  await page.selectOption("#setup-cloud-kind", "anthropic");
+  await page.fill("#setup-cloud-apikey", "sk-test");
+  await page.fill("#setup-cloud-model", "claude-sonnet-4-6");
+  await page.click("#btn-setup-start");
+  await page.waitForSelector("#setup", { state: "hidden" });
+  const tools = await page.evaluate(() => ({
+    saved: window.__shim.settings.mcpServers.map((m) => `${m.catalog}:${m.kind}`),
+    session: window.__shim.sent.filter((m) => m.method === "session/new").at(-1).params.mcpServers.map((m) => m.name),
+  }));
+  check(tools.saved.join(" ") === "chrome-devtools:node memory:node time:package", `starter tools saved: ${tools.saved.join(" ")}`);
+  check(["chrome-devtools", "memory", "time"].every((n) => tools.session.includes(n)), `starter tools reach the agent: ${tools.session.join(" ")}`);
+  // Opened again: nothing is offered twice.
+  await page.click("#btn-settings");
+  await page.click("#btn-open-setup");
+  await page.waitForSelector("#setup-tools-list input");
+  const again = await page.locator("#setup-tools-list input").evaluateAll((els) => els.map((c) => `${c.value}:${c.disabled}`));
+  check(again.join(" ") === "chrome-devtools:true memory:true time:true markitdown:false", `starter tools already set up are not offered again: ${again.join(" ")}`);
   await browser.close();
 }
 
@@ -760,6 +875,7 @@ await run("light");
   await page.waitForSelector("#suggestions button");
   const sugs = await page.locator("#suggestions button").allInnerTexts();
   check(sugs.length === 3 && !sugs.some((s) => s.includes("Paint")), `linux: no Paint suggestion: ${sugs.join(" | ")}`);
+  check(await page.isHidden("#btn-desktop"), "linux: no desktop control switch");
   const ph = await page.getAttribute("#input", "placeholder");
   check(!ph.includes("Win+H") && ph.length > 0, `linux: placeholder without Win+H: ${ph}`);
   await page.click("#btn-settings");
@@ -768,6 +884,144 @@ await run("light");
   await page.locator("[data-i18n=hotkeyLinuxHint]").evaluate((el) => { el.closest("details").open = true; });
   check(await page.isVisible("[data-i18n=hotkeyLinuxHint]"), "linux: hotkey hint shown");
   await page.screenshot({ path: `${OUT}/linux-settings.png` });
+  await browser.close();
+}
+
+// Another ACP agent (Claude Code found on the PC): pick it in the settings, the
+// adapter is installed on save, the widget reconnects to it.
+{
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 400, height: 640 } });
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.addInitScript(shim);
+  await page.goto(BASE);
+  await page.waitForFunction(() => document.querySelector("#mascot")?.classList.contains("mood-idle"));
+  await page.click("#mascot");
+  await page.click("#btn-settings");
+  await page.waitForSelector("#settings:not([hidden])");
+  await page.waitForFunction(() => document.querySelector("#set-agent option[value=claude]"));
+  const opts = await page.locator("#set-agent option").allInnerTexts();
+  check(opts[0].startsWith("Aar") && opts.some((o) => o.startsWith("Claude Code")) && opts.some((o) => o.startsWith("Gemini CLI")),
+    `agent picker lists aar + found agents: ${opts.join(" | ")}`);
+  check(await page.isVisible("#aar-connection") && await page.isHidden("#agent-note"), "aar: language model fields shown");
+  await page.selectOption("#set-agent", "claude");
+  check(await page.isHidden("#aar-connection"), "other agent: language model fields hidden");
+  check((await page.innerText("#agent-note")).includes("Claude Code"), "other agent: privacy note shown");
+  await page.locator("#agent-note").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${OUT}/agent-settings.png` });
+  await page.click("#btn-settings-save");
+  await page.waitForFunction(() => window.__shim.starts.some((s) => s.agent === "claude"), null, { timeout: 5000 }).catch(() => {});
+  const st = await page.evaluate(() => ({ installed: window.__shim.agentInstalled, agent: window.__shim.settings.agent }));
+  check(st.installed === "claude" && st.agent === "claude", `adapter installed and agent saved: ${JSON.stringify(st)}`);
+  await page.waitForFunction(() => window.__shim.lastNew?.systemPrompt, null, { timeout: 5000 }).catch(() => {});
+  const sp = await page.evaluate(() => window.__shim.lastNew?.systemPrompt);
+  check(sp?.mode === "append" && sp.content?.[0]?.text.includes("Aar Desktop"), `desktop rules sent as systemPrompt: ${JSON.stringify(sp)}`);
+  await page.waitForFunction(() => document.querySelector("#mascot")?.classList.contains("mood-idle"));
+  check(!(await page.locator(".msg.error").count()), "no error after switching to Claude Code");
+  // Permission card of another agent: its title says what for (there is no
+  // input), two "always" options keep the agent's wording.
+  await page.fill("#input", "fremd: notiz");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(".permission:not(.resolved)");
+  const fcard = page.locator(".permission:not(.resolved)");
+  check((await fcard.locator(".what").innerText()) === "Edit notes.md", `other agent: card says what for: ${await fcard.locator(".what").innerText()}`);
+  const flabels = await fcard.locator(".actions button").allInnerTexts();
+  check(flabels.includes("Always for notes.md") && flabels.includes("Always for all files") && new Set(flabels).size === flabels.length,
+    `other agent: options of one kind keep the agent's names: ${flabels.join(" | ")}`);
+  check(!(await fcard.locator("button[data-scope]").count()), "other agent: no widget grants (title is no tool name)");
+  await page.screenshot({ path: `${OUT}/agent-permission.png` });
+  await fcard.locator(".actions button", { hasText: "Always for notes.md" }).click();
+  await page.waitForFunction(() => !document.querySelector("#btn-send.stop"));
+  check((await page.evaluate(() => window.__shim.permissionOutcome))?.optionId === "always_file", "other agent: the chosen option is sent");
+  await page.fill("#input", "fremd: befehl");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(".permission:not(.resolved)");
+  const ccard = page.locator(".permission:not(.resolved)");
+  const clabels = await ccard.locator(".actions button").allInnerTexts();
+  check(clabels.length === 2 && (await ccard.locator(".what").innerText()) === "Run npm test",
+    `other agent: no "always" for commands: ${clabels.join(" | ")}`);
+  await ccard.locator(".actions button.primary").click();
+  await page.waitForFunction(() => !document.querySelector("#btn-send.stop"));
+  // Conversation list from the agent (ACP session/list).
+  check(await page.isVisible("#btn-history"), "history button shown (agent can list sessions)");
+  await page.click("#btn-history");
+  await page.waitForSelector(".history-entry[data-session=cc-1]");
+  check(await page.locator(".history-entry").count() === 2, "history comes from session/list");
+  const bare = (await page.locator(".history-entry[data-session=cc-2]").innerText()).replace(/\s+/g, " ").trim();
+  check(bare === "(ohne Titel)", `conversation without title and date: "${bare}"`);
+  await page.click("#btn-history-back");
+  // Settings: extensions are aar's, the version names the agent.
+  await page.click("#btn-settings");
+  await page.waitForSelector("#settings:not([hidden])");
+  check(await page.isHidden("#tab-extensions"), "extensions tab hidden for another agent");
+  await page.waitForFunction(() => document.querySelector("#version-info")?.textContent.includes("Claude Agent"));
+  check(true, "version line names the agent");
+  await page.click("#btn-settings-cancel");
+  // The adapter is gone (e.g. its folder was deleted): saving sets it up again
+  // and reconnects, although no setting changed.
+  const startsBefore = await page.evaluate(() => {
+    window.__shim.agentInstalled = null;
+    return window.__shim.starts.length;
+  });
+  await page.click("#btn-settings");
+  await page.waitForSelector("#settings:not([hidden])");
+  await page.waitForFunction(() => document.querySelector("#set-agent option[value=claude]")?.textContent.includes("("));
+  await page.click("#btn-settings-save");
+  await page.waitForFunction((n) => window.__shim.starts.length > n, startsBefore, { timeout: 5000 }).catch(() => {});
+  const again = await page.evaluate(() => ({ installed: window.__shim.agentInstalled, starts: window.__shim.starts.length }));
+  check(again.installed === "claude" && again.starts > startsBefore, `missing adapter: reinstalled and reconnected: ${JSON.stringify(again)}`);
+  await page.waitForFunction(() => document.querySelector("#mascot")?.classList.contains("mood-idle"));
+  // A running adapter install is stopped by "Cancel"; nothing is saved then.
+  const startsCancel = await page.evaluate(() => {
+    window.__shim.agentInstalled = null;
+    window.__shim.slow = 3000;
+    return window.__shim.starts.length;
+  });
+  await page.click("#btn-settings");
+  await page.waitForSelector("#settings:not([hidden])");
+  await page.waitForFunction(() => document.querySelector("#set-agent option[value=claude]")?.textContent.includes("("));
+  await page.click("#btn-settings-save");
+  await page.waitForFunction(() => document.querySelector("#agent-hint")?.textContent.includes("npm"));
+  check(await page.isDisabled("#btn-settings-save"), "adapter install: save waits");
+  await page.click("#btn-settings-cancel");
+  await page.waitForFunction(() => !document.querySelector("#btn-settings-save").disabled);
+  const stopped = await page.evaluate(() => ({ cancelled: window.__shim.addonsCancelled, installed: window.__shim.agentInstalled, starts: window.__shim.starts.length }));
+  check(stopped.cancelled && !stopped.installed && stopped.starts === startsCancel && await page.isVisible("#settings")
+    && !(await page.innerText("#settings-error")), `adapter install stopped by Cancel: ${JSON.stringify(stopped)}`);
+  await page.evaluate(() => { window.__shim.slow = undefined; window.__shim.agentInstalled = "claude"; });
+  await page.click("#btn-settings-cancel");
+  await page.waitForSelector("#settings", { state: "hidden" });
+  // Own ACP program: its own fields, aar's program stays as it is.
+  await page.click("#btn-settings");
+  await page.waitForSelector("#settings:not([hidden])");
+  check(await page.isHidden("#agent-custom"), "own program fields hidden for a preset");
+  await page.selectOption("#set-agent", "custom");
+  check(await page.isVisible("#set-custom-command"), "own program: field shown");
+  await page.click("#btn-settings-save");
+  check((await page.innerText("#settings-error")).length > 0 && await page.isVisible("#settings"), "own program: empty program is refused");
+  await page.fill("#set-custom-command", "my-agent");
+  await page.fill("#set-custom-args", "--acp --quiet");
+  await page.click("#btn-settings-save");
+  await page.waitForFunction(() => window.__shim.starts.some((s) => s.agent === "custom"), null, { timeout: 5000 }).catch(() => {});
+  const own = await page.evaluate(() => {
+    const s = window.__shim.settings;
+    return { agent: s.agent, customCommand: s.customCommand, customArgs: s.customArgs, agentCommand: s.agentCommand, agentArgs: s.agentArgs };
+  });
+  check(own.agent === "custom" && own.customCommand === "my-agent" && own.customArgs?.join(" ") === "--acp --quiet"
+    && own.agentCommand === "aar" && own.agentArgs.join(" ") === "acp", `own program saved apart from aar's: ${JSON.stringify(own)}`);
+  await page.waitForFunction(() => document.querySelector("#mascot")?.classList.contains("mood-idle"));
+  check(!(await page.locator(".msg.error").count()), "no error with an own program");
+  // Setup wizard offers the agents too.
+  await page.click("#btn-settings");
+  await page.click("#btn-open-setup");
+  await page.waitForSelector("#setup:not([hidden])");
+  await page.waitForSelector("#setup-tab-agent:not([hidden])", { timeout: 3000 }).catch(() => {});
+  check(await page.isVisible("#setup-tab-agent"), "setup wizard: 'other agent' tab shown");
+  await page.click("#setup-tab-agent");
+  check(await page.locator("#setup-agent-list input[type=radio]").count() === 2, "setup wizard lists the found agents");
+  await page.screenshot({ path: `${OUT}/setup-agent.png` });
+  check(!errors.length, `no page errors with another agent ${errors.join(" | ")}`);
   await browser.close();
 }
 
