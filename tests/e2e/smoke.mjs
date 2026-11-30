@@ -1025,6 +1025,117 @@ await run("light");
   await browser.close();
 }
 
+// Updates: card after the start (bubble stays closed), install, skip, settings switch, rollback.
+{
+  const update = { available: true, version: "0.2.0", current: "0.1.0", selfInstall: true, disabled: false };
+  const open = async (init, arg) => {
+    const browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 400, height: 640 } });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    await page.addInitScript(init, arg);
+    await page.addInitScript(shim);
+    await page.goto(BASE);
+    await page.waitForFunction(() => document.querySelector("#mascot")?.classList.contains("mood-idle"));
+    return { browser, page, errors };
+  };
+  const expand = async (page) => {
+    await page.mouse.move(330, 580);
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.waitForSelector("#app:not(.collapsed)");
+  };
+  const offered = (page) => page.waitForSelector(".update-offer", { state: "attached", timeout: 5000 }).catch(() => {});
+
+  // Offer + install.
+  {
+    const { browser, page, errors } = await open((u) => { window.__aarUpdateDelay = 50; window.__shimUpdate = u; }, update);
+    await offered(page);
+    check(await page.locator(".update-offer").count() === 1, "update: card after the start");
+    check(await page.locator("#app.collapsed").count() === 1 && await page.isVisible("#badge"), "update: bubble stays closed, badge says there is news");
+    await expand(page);
+    check((await page.innerText(".update-offer")).includes("0.2.0"), "update: card names the version");
+    await page.waitForTimeout(500); // pop-in of bubble and card
+    await page.screenshot({ path: `${OUT}/update-card.png` });
+    await page.click("#btn-update-install");
+    await page.waitForFunction(() => window.__shim.updateApplied, null, { timeout: 5000 }).catch(() => {});
+    const r = await page.evaluate(() => ({ d: window.__shim.updateDownloaded, a: window.__shim.updateApplied, stopped: window.__shim.agentStoppedBeforeApply }));
+    check(r.d === "0.2.0" && r.a === "0.2.0", `update: downloaded and installed ${JSON.stringify(r)}`);
+    check(r.stopped, "update: aar stopped before the files are replaced");
+    check(!errors.length, `update: no page errors ${errors.join(" | ")}`);
+    await browser.close();
+  }
+
+  // Skip; the switch in the settings; "check now".
+  {
+    const { browser, page, errors } = await open((u) => { window.__aarUpdateDelay = 50; window.__shimUpdate = u; }, update);
+    await offered(page);
+    await expand(page);
+    await page.click("#btn-update-skip");
+    check(await page.evaluate(() => window.__shim.settings.updateSkip) === "0.2.0", "update: 'skip this version' is saved");
+    check(await page.locator(".update-offer.resolved").count() === 1, "update: card closed after skipping");
+    await page.click("#btn-settings");
+    check(await page.isChecked("#set-update-check"), "update: switch on by default");
+    check((await page.innerText("#update-check-label")).length > 0 && (await page.innerText("#btn-rollback")).length > 0, "update: settings texts filled");
+    await page.click("#btn-update-now");
+    await page.waitForSelector("#update-box:not([hidden]) button", { timeout: 3000 }).catch(() => {});
+    check((await page.innerText("#update-box")).includes("0.2.0"), "update: 'check now' finds the version");
+    await page.click("#set-update-check");
+    await page.click("#btn-settings-save");
+    await page.waitForFunction(() => window.__shim.settings.updateCheck === false, null, { timeout: 3000 }).catch(() => {});
+    const s = await page.evaluate(() => window.__shim.settings);
+    check(s.updateCheck === false && s.updateSkip === "0.2.0", `update: switch saved, skip kept ${JSON.stringify({ c: s.updateCheck, k: s.updateSkip })}`);
+    check(!errors.length, `update settings: no page errors ${errors.join(" | ")}`);
+    await browser.close();
+  }
+  {
+    const { browser, page } = await open((u) => {
+      window.__aarUpdateDelay = 50; window.__shimUpdate = u; window.__shimSettings = { updateSkip: "0.2.0" };
+    }, update);
+    await page.waitForTimeout(600);
+    check(await page.locator(".update-offer").count() === 0, "update: skipped version not offered");
+    await browser.close();
+  }
+  {
+    const { browser, page } = await open((u) => {
+      window.__aarUpdateDelay = 50; window.__shimUpdate = u; window.__shimSettings = { updateCheck: false };
+    }, update);
+    await page.waitForTimeout(600);
+    const checks = await page.evaluate(() => window.__shim.updateChecks ?? 0);
+    check(await page.locator(".update-offer").count() === 0 && checks === 0, "update: no check when switched off");
+    await browser.close();
+  }
+
+  // Rollback (asks first) and a copy that cannot replace itself (rpm, tar.gz).
+  {
+    const { browser, page, errors } = await open(() => {});
+    await expand(page);
+    await page.click("#btn-settings");
+    await page.click("#btn-rollback");
+    await page.waitForSelector("#btn-rollback-go", { timeout: 3000 }).catch(() => {});
+    check((await page.innerText("#rollback-box")).includes("0.0.9"), "rollback: asks before installing the previous version");
+    check(!(await page.evaluate(() => window.__shim.updateDownloaded)), "rollback: nothing downloaded before the yes");
+    await page.screenshot({ path: `${OUT}/update-rollback.png` });
+    await page.click("#btn-rollback-go");
+    await page.waitForFunction(() => window.__shim.updateApplied, null, { timeout: 5000 }).catch(() => {});
+    check(await page.evaluate(() => window.__shim.updateApplied) === "0.0.9", "rollback: previous version installed");
+    check(!errors.length, `rollback: no page errors ${errors.join(" | ")}`);
+    await browser.close();
+  }
+  {
+    const { browser, page } = await open((u) => {
+      window.__aarUpdateDelay = 50; window.__shimUpdate = { ...u, selfInstall: false }; window.__shimPlatform = "linux";
+    }, update);
+    await offered(page);
+    await expand(page);
+    check(await page.locator("#btn-update-install").count() === 0, "update (rpm/tar.gz): no install button");
+    await page.click("#btn-update-page");
+    check(await page.evaluate(() => window.__shim.updatePage) === "0.2.0", "update (rpm/tar.gz): opens the release page");
+    await browser.close();
+  }
+}
+
 // Mascot moods sheet.
 {
   const browser = await chromium.launch();

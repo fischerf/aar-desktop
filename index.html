@@ -140,11 +140,24 @@
               </label>
               <p class="hint linux-only" data-i18n="hotkeyLinuxHint"></p>
             </details>
+            <!-- Texts from updates.ts (own strings, no data-i18n). -->
+            <h3 id="update-head"></h3>
+            <label class="check">
+              <input type="checkbox" id="set-update-check" />
+              <span id="update-check-label"></span>
+            </label>
+            <p class="hint" id="update-check-hint"></p>
+            <p class="btn-row">
+              <button id="btn-update-now" class="secondary" type="button"></button>
+            </p>
+            <div id="update-box" class="update-box" hidden></div>
             <h3 data-i18n="troubleshooting"></h3>
             <p class="diag">
               <button id="btn-open-sessions" class="link" type="button" data-i18n="showSessions" data-i18n-tip="tipSessions" data-tip-pos="right"></button>
               <button id="btn-open-log" class="link" type="button" data-i18n="showLog" data-i18n-tip="tipLog" data-tip-pos="right"></button>
+              <button id="btn-rollback" class="link" type="button" data-tip-pos="right"></button>
             </p>
+            <div id="rollback-box" class="update-box" hidden></div>
             <p class="hint" id="diag-paths"></p>
             <p class="hint bad" id="diag-error"></p>
             <p class="version">

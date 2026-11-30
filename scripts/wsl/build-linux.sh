@@ -40,8 +40,16 @@ if [[ $PYTHON == 1 || ! -x "$ROOT$WORK/dist-py/python/bin/python3" ]]; then
     --exclude node_modules --exclude .agent --exclude config.json "$AAR_SRC/" "$ROOT/root/build/aar-src/"
 fi
 
+# Update signature (see build.sh): the key goes into the chroot only for the build.
+KEY=/root/.tauri/aar-desktop.key
+if [[ -f $KEY ]]; then
+  install -d -m 700 "$ROOT/root/.tauri"
+  install -m 600 "$KEY" "$ROOT/root/.tauri/aar-desktop.key"
+else
+  echo "WARNING: no signing key ($KEY) - packages without update signature"
+fi
 chroot_mount "$ROOT"
-trap 'chroot_umount "$ROOT"' EXIT
+trap 'rm -f "$ROOT/root/.tauri/aar-desktop.key"; chroot_umount "$ROOT"' EXIT
 
 in_chroot "$ROOT" "
 set -euo pipefail
@@ -56,6 +64,11 @@ echo '==> tauri build ($PROFILE, appimage + rpm)'
 export APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=1
 ARGS=(build --bundles appimage,rpm)
 [[ $PROFILE == debug ]] && ARGS+=(--debug)
+if [[ -f /root/.tauri/aar-desktop.key ]]; then
+  export TAURI_SIGNING_PRIVATE_KEY=\$(cat /root/.tauri/aar-desktop.key) TAURI_SIGNING_PRIVATE_KEY_PASSWORD=
+else
+  ARGS+=(--config src-tauri/unsigned.conf.json)
+fi
 npx tauri \"\${ARGS[@]}\"
 
 echo '==> tar.gz'
@@ -76,11 +89,16 @@ rm -rf \$(dirname \$STAGE)
 
 mkdir -p /root/build/out && rm -f /root/build/out/*
 cp \$OUT/bundle/appimage/Aar_\${VERSION}_*.AppImage \$OUT/bundle/rpm/Aar-\${VERSION}-*.rpm \$OUT/bundle/\$NAME.tar.gz /root/build/out/
+if [[ -f /root/.tauri/aar-desktop.key ]]; then
+  cp \$OUT/bundle/appimage/Aar_\${VERSION}_*.AppImage.sig \$OUT/bundle/rpm/Aar-\${VERSION}-*.rpm.sig /root/build/out/
+fi
 "
 
 cp "$ROOT$WORK/src-tauri/Cargo.lock" "$SRC/src-tauri/"
 cp "$ROOT$WORK/package-lock.json" "$SRC/"
 mkdir -p "$SRC/dist/linux"
+rm -f "$SRC/dist/linux/"*.sig
 cp "$ROOT"/root/build/out/* "$SRC/dist/linux/"
+python3 "$SRC/scripts/latest-json.py" "$SRC/dist" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$SRC/src-tauri/tauri.conf.json")"
 echo "==> done:"
 ls -la "$SRC/dist/linux"

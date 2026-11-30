@@ -15,6 +15,7 @@ mod rules;
 mod sessions;
 mod settings;
 mod setup;
+mod updates;
 
 use agent_process::AgentProcess;
 use i18n::tr;
@@ -287,11 +288,13 @@ fn save_settings(app: AppHandle, state: State<AppState>, mut settings: Settings)
         let addons = (std::mem::take(&mut s.disabled_extensions), std::mem::take(&mut s.mcp_servers));
         let photos = (std::mem::take(&mut s.photo_folders), std::mem::take(&mut s.photo_model));
         let allowed = std::mem::take(&mut s.allowed_tools);
+        let skip = std::mem::take(&mut s.update_skip);
         *s = settings;
         (s.anchor_right, s.anchor_bottom, s.expanded_width, s.expanded_height) = keep;
         (s.disabled_extensions, s.mcp_servers) = addons;
         (s.photo_folders, s.photo_model) = photos;
         s.allowed_tools = allowed;
+        s.update_skip = skip;
         s.save(&app)?;
     }
     apply_autostart(state.settings.lock().unwrap().autostart);
@@ -552,6 +555,14 @@ fn set_disabled_extensions(app: AppHandle, state: State<AppState>, names: Vec<St
 
 /// Tools allowed permanently ("Immer erlauben"); changed from the permission
 /// cards and the settings list right away.
+/// "Diese Version überspringen" (kept apart from the settings form).
+#[tauri::command]
+fn set_update_skip(app: AppHandle, state: State<AppState>, version: String) -> Result<(), String> {
+    let mut s = state.settings.lock().unwrap();
+    s.update_skip = version;
+    s.save(&app)
+}
+
 #[tauri::command]
 fn set_allowed_tools(app: AppHandle, state: State<AppState>, tools: Vec<String>) -> Result<(), String> {
     let mut s = state.settings.lock().unwrap();
@@ -916,6 +927,17 @@ fn hide_window(app: AppHandle, window: WebviewWindow) {
     let _ = window.hide();
 }
 
+/// End everything this widget started that runs from the program folder (aar
+/// with its tool servers, photo indexer, add-on helpers, setup downloads) –
+/// before an update replaces those files.
+pub(crate) fn stop_children(app: &AppHandle) {
+    persist_anchor(app);
+    photos::index_kill();
+    addons::cancel();
+    setup::cancel();
+    app.state::<AgentProcess>().stop();
+}
+
 #[tauri::command]
 fn quit_app(app: AppHandle) {
     persist_anchor(&app);
@@ -1026,11 +1048,14 @@ pub fn run() {
         )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AgentProcess::default())
+        .manage(updates::Pending::default())
         .setup(|app| {
             let handle = app.handle().clone();
             // Desktop control starts switched off in every conversation.
             desktop_gate::purge(&handle);
+            Settings::backup_on_version_change(&handle, &handle.package_info().version.to_string());
             let settings = Settings::load(&handle);
             // Until the webview reports the resolved language (auto = Windows language).
             i18n::set_lang(if settings.language.is_empty() { "de" } else { &settings.language });
@@ -1203,6 +1228,12 @@ pub fn run() {
             set_disabled_extensions,
             set_mcp_servers,
             set_allowed_tools,
+            set_update_skip,
+            updates::update_check,
+            updates::update_rollback_find,
+            updates::update_download,
+            updates::update_apply,
+            updates::update_open_page,
             desktop_gate_new,
             desktop_gate_set,
             agents_detect,

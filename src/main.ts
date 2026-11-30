@@ -22,6 +22,7 @@ import { applyStatic, lang, LANG_NAMES, LANGS, locale, onLangChange, resolveLang
 import { Grants, isRisky, permText, renderGrantList, toolLabel } from "./permissions";
 import { HistoryView } from "./history";
 import { DesktopControl } from "./desktop";
+import { Updates } from "./updates";
 import { isWindows, loadPlatform } from "./platform";
 import {
   agentName,
@@ -74,6 +75,9 @@ interface Settings {
   customProviders?: CustomProvider[];
   /** Tools allowed permanently (the widget answers aar's permission requests). */
   allowedTools?: string[];
+  /** Look for a new release at start (default on); release the user skipped. */
+  updateCheck?: boolean;
+  updateSkip?: string;
   anchorRight?: number | null;
   anchorBottom?: number | null;
 }
@@ -2444,6 +2448,8 @@ async function openSettings() {
   fillCustomKinds("gemini");
   field("set-desktop").checked = loadedSettings.desktopControl;
   field("set-autostart").checked = loadedSettings.autostart;
+  field("set-update-check").checked = loadedSettings.updateCheck !== false;
+  updates.open();
   fillLanguages(loadedSettings.language ?? "");
   setHint("test-result", "");
   $("settings-error").textContent = "";
@@ -2882,6 +2888,27 @@ const desktop = new DesktopControl({
   error: (text) => addError(text),
 });
 
+/** New versions: card after the start, switch + rollback in the settings. */
+const updates = new Updates({
+  addCard(card) {
+    // Not in the middle of an answer's text; the bubble stays as it is (a badge says there is news).
+    finishStreaming();
+    messages.appendChild(card);
+    scrollDown(true);
+    if (!expanded) badge.hidden = false;
+  },
+  async beforeInstall() {
+    quitting = true; // tray "quit" meanwhile: nothing more to do
+    await stopAgent().catch(() => undefined);
+  },
+  afterFailure() {
+    quitting = false;
+    void connect();
+  },
+  updateCheck: async () => (await invoke<Settings>("get_settings")).updateCheck !== false,
+  skipped: async () => (await invoke<Settings>("get_settings")).updateSkip ?? "",
+});
+
 const historyView = new HistoryView({
   show(on) {
     if (on) closeSettings();
@@ -3050,6 +3077,7 @@ async function saveSettings() {
     configPath: field("set-config").value.trim(),
     desktopControl: field("set-desktop").checked,
     autostart: field("set-autostart").checked,
+    updateCheck: field("set-update-check").checked,
     language: $<HTMLSelectElement>("set-language").value,
     apiKeys: Object.fromEntries(Object.entries(apiKeys).filter(([, v]) => v)),
     customProviders,
@@ -3116,6 +3144,7 @@ onLangChange(() => {
   renderContext();
   historyView.rerender();
   desktop.refresh();
+  updates.applyStatic();
   if (document.getElementById("suggestions")) showSuggestions();
   if (!settingsView.hidden) {
     renderGrantList($("grant-list"), grants, sessionId, (msg) => ($("settings-error").textContent = msg));
@@ -3261,4 +3290,7 @@ void loadPlatform()
     updateComposer();
   })
   .catch(() => undefined)
-  .finally(() => void connect());
+  .finally(() => {
+    void connect();
+    updates.autoCheck();
+  });

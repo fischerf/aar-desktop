@@ -7,6 +7,8 @@ function Log($m) { Add-Content -Path "$out\log.txt" -Value "$(Get-Date -Format H
 $params = Get-Content "$in\params.json" -Raw | ConvertFrom-Json
 Log "desktop test start (mode=$($params.mode))"
 . "$in\webview_fix.ps1"
+# No update card in the middle of the tests (the widget started from here inherits it).
+$env:AAR_DESKTOP_NO_UPDATE = "1"
 
 # 1. Aar (bundled runtime + windows MCP server) -------------------------------
 $setup = Get-ChildItem "$in\Aar_*_x64-setup.exe" | Select-Object -First 1

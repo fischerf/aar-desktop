@@ -566,6 +566,30 @@
           Object.assign(settings, args.settings, { disabledExtensions, mcpServers, photoFolders, photoModel, allowedTools });
           return null;
         }
+        // Updates (src-tauri/src/updates.rs): what the test sets in __shimUpdate / __shimRollback.
+        case "update_check":
+          window.__shim.updateChecks = (window.__shim.updateChecks ?? 0) + 1;
+          return window.__shimUpdate ?? { available: false, version: "", current: "0.1.0", selfInstall: true, disabled: false };
+        case "update_rollback_find":
+          return window.__shimRollback ?? { available: true, version: "0.0.9", current: "0.1.0", selfInstall: true, disabled: false };
+        case "update_download":
+          for (const done of [1, 2, 3]) {
+            emit("update://progress", { done: done * 1048576, total: 3 * 1048576 });
+            await sleep(window.__shim.slow ?? 30);
+          }
+          window.__shim.updateDownloaded = args.version;
+          return null;
+        case "update_apply":
+          // The real one ends the app (the setup starts the new version).
+          window.__shim.updateApplied = args.version;
+          window.__shim.agentStoppedBeforeApply = calls.some(([c]) => c === "agent_stop");
+          return null;
+        case "update_open_page":
+          window.__shim.updatePage = args.version ?? "list";
+          return null;
+        case "set_update_skip":
+          settings.updateSkip = args.version;
+          return null;
         case "set_allowed_tools":
           settings.allowedTools = [...args.tools];
           return null;

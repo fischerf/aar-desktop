@@ -35,9 +35,17 @@
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDIxRDU5MjU4RjY5Q0Q5RjgKUldUNDJaejJXSkxWSVhublpyQmU4aW5zL2pzaXR5U0dzaUpsVllHNFBUaDZCcXQvYVo4L0V3d3UK",
+      "endpoints": ["https://github.com/fischerf/aar-desktop/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
+  },
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "createUpdaterArtifacts": true,
     "resources": { "../dist-py/python/": "python/" },
     "publisher": "Aar",
     "licenseFile": "windows/license.txt",

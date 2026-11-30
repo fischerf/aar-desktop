@@ -11,6 +11,9 @@ if ($wvReg -and -not (Test-Path "$wvRoot\$wvReg\msedgewebview2.exe")) {
     Sort-Object { [version]$_.Name } | Select-Object -Last 1
   if ($wvDir) {
     $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = $wvDir.FullName
+    # Also for processes this script does not start: the app the setup restarts after
+    # an update gets the shell's environment (a user variable reaches Explorer).
+    [Environment]::SetEnvironmentVariable("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", $wvDir.FullName, "User")
     Log "WebView2 $wvReg registered but missing (host updated): using $($wvDir.Name)"
   }
 }

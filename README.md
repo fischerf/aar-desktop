@@ -51,9 +51,10 @@ a cloud provider such as Anthropic, OpenAI or Google Gemini instead.
 
 - **Local-first:** with a local model (the default), your messages, files and photos never leave your PC.
   This makes GDPR-compliant use easy.
-- **No cloud, no account, no telemetry:** Aar Desktop collects no usage data and does not check for updates. It
-  only goes online by itself to download Ollama and the language model during setup, and to load the extension
-  list when you open *Extensions*.
+- **No cloud, no account, no telemetry:** Aar Desktop collects no usage data. It only goes online by itself to
+  download Ollama and the language model during setup, to load the extension list when you open *Extensions*,
+  and to ask GitHub whether there is a new version when it starts (GitHub sees your IP address; switch it off
+  under ⚙ → *General* → *Updates*). New versions are only installed when you confirm.
 - **You stay in control:** cloud providers, web pages and tool servers are only used when you set them up or ask
   for them. With a cloud provider, your messages and the content Aar reads for a task are sent to that provider.
 - **Made in the EU** and open source under the Apache License 2.0: you can read every line of what runs on
