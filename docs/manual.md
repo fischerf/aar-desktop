@@ -443,6 +443,11 @@ enter your own program under ⚙ → *General* → *Advanced* → *Agent program
 aar **0.5.0 or newer** (`pip install "aar-agent[all] @ git+https://github.com/fischerf/aar.git@v0.5.0"`); with
 an older aar the desktop tools are not offered.
 
+Aar Desktop gives aar its own instructions (who Aar is for you, your folders, how the permission cards work)
+instead of the rules of the aar command line: `~\.aar\rules.md` from `aar init` is a template for a programming
+assistant and is **not** used here. Your own additions for Aar Desktop go into `%APPDATA%\de.aar.ui\rules.md`
+(see [section 10](#10-where-aar-keeps-its-data)).
+
 Extensions and tool servers are always installed with **the Python that runs aar** – the bundled one, or the
 Python that belongs to your agent program (`…\Scripts\aar.exe` → `…\python.exe`). The *Extensions* tab then
 shows which Python is used. The small helper programs Aar Desktop needs for this are built into the program and

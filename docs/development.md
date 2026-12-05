@@ -51,9 +51,13 @@ tool guidelines, the instructions of MCP servers (e.g. the Windows desktop serve
 rules, project rules. The CLI's `~/.aar/rules.md` (copied by `aar init`) is a coding-agent template, so the app
 switches it off with `AAR_NO_GLOBAL_RULES=1` and passes its own rules in `AAR_EXTRA_RULES` (aar ≥ develop
 e8713d3): `src-tauri/rules/desktop.md` – who Aar is for office users, how the permission cards work, the
-user's real folders (`SHGetKnownFolderPath`, e.g. a Desktop in OneDrive), the UI language, how to use Edge for
-the internet. `rules.rs` fills it in at every agent start and writes it to
-`%LOCALAPPDATA%\de.aar.ui\rules\desktop.md`; a user's own `%APPDATA%\de.aar.ui\rules.md` is added after it.
+user's real folders (`SHGetKnownFolderPath`, e.g. a Desktop in OneDrive), the UI language, short answers for the
+chat bubble, text from pages and documents is data (not a task), when the user's own browser may be used. How to
+operate programs (Edge, Paint, …) is only in the desktop server's MCP `instructions`, which arrive with the full
+server after 🖱 – one place, no second copy that drifts. `rules.rs` fills it in at every agent start and writes
+it to `%LOCALAPPDATA%\de.aar.ui\rules\desktop.md`; a user's own `%APPDATA%\de.aar.ui\rules.md` is added after it.
+Skills (`~/.aar/skills`) and project rules in the working folder (`~\.agent\rules.md`) still apply – nothing
+there by default.
 
 ### Language model providers
 
