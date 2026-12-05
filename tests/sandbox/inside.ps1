@@ -218,8 +218,10 @@ $app = Start-Process $exe.FullName -PassThru
 Start-Sleep 15
 $child = Get-CimInstance Win32_Process | Where-Object { $_.ParentProcessId -eq $app.Id -and $_.CommandLine -match "aar_desktop.boot" }
 Result "app starts aar from bundled runtime (with user extensions)" ($child) "$($child.CommandLine)"
-$mcpProc = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match "windows_mcp.server" }
-Result "aar starts the windows MCP server passed by the widget" ($mcpProc) "$($mcpProc.CommandLine)"
+# Until the user presses 🖱, the widget passes only the small offer server (windows_mcp.offer);
+# the full windows_mcp.server is attached after the switch (desktop_inside/widget_driver test that).
+$mcpProc = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match "windows_mcp\.offer" }
+Result "aar starts the windows MCP offer server passed by the widget" ($mcpProc) "$($mcpProc.CommandLine)"
 $userMcp = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match "aar_desktop.mcp run" }
 Result "aar starts the user's MCP server from the settings" ($userMcp) "$($userMcp.CommandLine)"
 $photoMcp = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match "aar_desktop.photos serve" }

@@ -219,7 +219,7 @@
         content: [{ type: "content", content: { type: "text", text: msg } }] });
       answer = ok ? "Erledigt! Die **Notiz** liegt unter `C:\\Users\\Demo\\Desktop\\notiz.txt`." : `Das hat nicht geklappt: ${msg}.`;
     } else {
-      answer = "Gern! Ich kann:\n\n- Fragen beantworten\n- Dateien lesen und schreiben\n\nProbier `datei`. <b>kein HTML</b>";
+      answer = "Gern! Ich kann:\n\n- Fragen beantworten\n- Dateien lesen und schreiben\n\nProbier `datei`. <b>kein HTML</b>\n\n5. Dezember 2026";
     }
     // Like aar: prompt tokens of the model call vs. the context window.
     usedTokens += 3500;

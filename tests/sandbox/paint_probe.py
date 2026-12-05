@@ -266,10 +266,121 @@ async def draw() -> int:
         return 1 if res.isError else 0
 
 
+def cover() -> int:
+    """What covers the canvas after choosing a colour, and what makes it go away."""
+    import ctypes
+    from ctypes import wintypes
+
+    import uiautomation as auto
+    from windows_mcp import paint as paint_mod
+    from windows_mcp import uia
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.WindowFromPoint.argtypes = [wintypes.POINT]
+    user32.WindowFromPoint.restype = wintypes.HWND
+    user32.GetAncestor.argtypes = [wintypes.HWND, ctypes.c_uint]
+    user32.GetAncestor.restype = wintypes.HWND
+    user32.FindWindowW.restype = wintypes.HWND
+    user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                    ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+
+    def describe(h: int) -> str:
+        cls = ctypes.create_unicode_buffer(256)
+        user32.GetClassNameW(h, cls, 256)
+        r = wintypes.RECT()
+        user32.GetWindowRect(h, ctypes.byref(r))
+        kids = []
+        try:
+            for c in auto.ControlFromHandle(h).GetChildren():
+                kids.append(f"{c.ControlTypeName}:{c.Name!r}")
+                kids += [f"  {g.ControlTypeName}:{g.Name!r}" for g in c.GetChildren()][:4]
+        except Exception as e:  # noqa: BLE001
+            kids.append(f"! {e}")
+        return (f"hwnd={h} cls={cls.value} rect=({r.left},{r.top},{r.right},{r.bottom}) "
+                f"visible={bool(user32.IsWindowVisible(h))} uia={kids[:8]}")
+
+    def report(tag: str, hwnd: int, area: tuple[int, int, int, int]) -> bool:
+        x0, y0, x1, y1 = area
+        pts = [(x0 + (x1 - x0) * fx // 10, y0 + (y1 - y0) * fy // 10) for fx in (1, 5, 9) for fy in (1, 5, 9)]
+        bad = {}
+        for x, y in pts:
+            h = user32.WindowFromPoint(wintypes.POINT(x, y))
+            root = user32.GetAncestor(h, 2) if h else 0
+            if root != hwnd:
+                bad.setdefault(root, []).append((x, y))
+        try:
+            focus = auto.GetFocusedControl()
+            f = f"{focus.ControlTypeName}:{focus.Name!r}"
+        except Exception as e:  # noqa: BLE001
+            f = f"? {e}"
+        log(f"[{tag}] covered points: {sum(len(v) for v in bad.values())}/9 focus={f}")
+        for root, p in bad.items():
+            log(f"[{tag}]   by {describe(root)} at {p[:3]}")
+        return not bad
+
+    hwnd = start_paint()
+    for _ in range(20):  # Paint builds its toolbar a moment after the window appears
+        try:
+            p = paint_mod.Paint(hwnd)
+            break
+        except Exception:  # noqa: BLE001
+            time.sleep(1)
+    else:
+        p = paint_mod.Paint(hwnd)
+    area = p.area()
+    log(f"canvas area {area}")
+    report("fresh", hwnd, area)
+    p.set_color(0, (123, 45, 142))
+    report("after set_color 1", hwnd, area)
+    # A filled shape sets colour 2 and then selects colour 1 again (keyboard focus on it).
+    p.set_color(1, (240, 140, 60))
+    time.sleep(1.0)
+    report("after set_color 2", hwnd, area)
+    for w in uia.list_windows():
+        if w.process.lower() == "mspaint.exe" and w.handle != hwnd:
+            log(f"other paint window: {w.line()}")
+    import subprocess
+
+    # The widget run: Paint nearly full screen, the always-on-top Aar window bottom right
+    # over the canvas. A topmost console window plays the Aar window here.
+    user32.ShowWindow(hwnd, 3)  # SW_MAXIMIZE
+    time.sleep(1.5)
+    x0, y0, x1, y1 = p._fit()
+    subprocess.Popen(["cmd", "/k", "title AarCoverTest"], creationflags=subprocess.CREATE_NEW_CONSOLE)
+    blocker = 0
+    for _ in range(20):
+        time.sleep(0.5)
+        blocker = (user32.FindWindowW(None, "AarCoverTest")
+                   or user32.FindWindowW(None, "Administrator: AarCoverTest"))
+        if blocker:
+            break
+    log(f"blocker window {blocker}")
+    user32.SetWindowPos(blocker, -1, x1 - (x1 - x0) // 3, y0 + (y1 - y0) // 3,
+                        (x1 - x0) // 3 + 40, (y1 - y0) * 2 // 3 + 40, 0x0040)  # HWND_TOPMOST, show
+    time.sleep(1)
+    report("blocker over canvas", hwnd, (x0, y0, x1, y1))
+    save_shot("cover.png")
+    from windows_mcp.core import parse_shapes
+    try:
+        left, top, right, bottom = p.area()
+        log(f"area after: {(left, top, right, bottom)} moved={p.moved}")
+        shape = parse_shapes([{"shape": "rectangle", "from": [0, 0], "to": [1, 0.45], "color": "#7b2d8e"}],
+                             (right - left) / max(1, bottom - top))[0]
+        p.draw(shape)
+        p.commit()
+        log(f"RESULT draw beside the blocker: ok (moved={p.moved})")
+    except Exception as e:  # noqa: BLE001
+        log(f"RESULT draw beside the blocker: {e}")
+    save_shot("cover-drawn.png")
+    return 0
+
+
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     if MODE == "probe":
         return probe()
+    if MODE == "cover":
+        return cover()
     if MODE in ("script", "draw"):
         import asyncio
 
