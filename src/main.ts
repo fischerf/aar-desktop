@@ -195,6 +195,7 @@ const t = strings({
     modelMissingLocal: "Das Modell „{model}“ gibt es auf dem Server nicht. Wähle unter ⚙ → Sprachmodell-Verbindung ein anderes Profil oder Modell – oder lass mich ein passendes Modell herunterladen.",
     availableModels: "Vorhandene Modelle: {models}",
     newChatFailed: "Neues Gespräch fehlgeschlagen: {error}",
+    desktopAttachFailed: "Programme bedienen konnte nicht eingeschaltet werden: {error}",
     greeting: "Hallo! Ich bin Aar 🦅 – frag mich einfach, ich helfe dir gern.",
     cancelled: "Abgebrochen.",
     limitReached: "Ich musste hier aufhören (Limit erreicht). Schreib „weiter“, dann mache ich weiter.",
@@ -421,6 +422,7 @@ const t = strings({
     modelMissingLocal: "The model “{model}” does not exist on the server. Choose another profile or model under ⚙ → Language model connection – or let me download a suitable model.",
     availableModels: "Available models: {models}",
     newChatFailed: "Could not start a new conversation: {error}",
+    desktopAttachFailed: "Could not switch on operating programs: {error}",
     greeting: "Hello! I'm Aar 🦅 – just ask me, I'm happy to help.",
     cancelled: "Cancelled.",
     limitReached: "I had to stop here (limit reached). Write “continue” and I'll carry on.",
@@ -647,6 +649,7 @@ const t = strings({
     modelMissingLocal: "服务器上没有模型“{model}”。请在 ⚙ → 语言模型连接 中选择其他配置或模型 – 或者让我下载一个合适的模型。",
     availableModels: "现有模型：{models}",
     newChatFailed: "无法开始新对话：{error}",
+    desktopAttachFailed: "无法开启程序操作：{error}",
     greeting: "你好！我是 Aar 🦅 – 有问题尽管问，我很乐意帮忙。",
     cancelled: "已取消。",
     limitReached: "我不得不在这里停下（已达上限）。输入“继续”，我就接着做。",
@@ -1376,6 +1379,18 @@ async function send() {
     if (images.length && !sendImages.length) {
       addSystem(t("agentNoImages", { name: client.agentTitle || client.agentName || agentId }));
     }
+    // Desktop control was switched on, but the agent only has the server that
+    // asks for it: reattach the session with the full one (no history replay).
+    const upgrade = await desktop.upgrade(sid);
+    if (upgrade && mine()) {
+      try {
+        await client.resumeSession(sid, await invoke<string>("agent_working_dir"), upgrade, await agentRules());
+        desktop.upgraded(sid);
+      } catch (e) {
+        addError(t("desktopAttachFailed", { error: errText(e) }));
+      }
+    }
+    if (!mine()) return;
     const turn = client.prompt(sid, text, sendImages);
     currentTurn = turn;
     const reason = await turn;

@@ -89,6 +89,8 @@ if ($params.mode -eq "tasks") {
   & $py "$in\widget_driver.py" $out $exe.FullName $params.tasks *> "$out\widget_driver.log"
 } elseif ($params.mode -eq "edge-probe") {
   & $py "$in\edge_probe.py" $out *> "$out\edge_probe.log"
+} elseif ($params.mode -eq "launch-probe") {
+  & $py "$in\launch_probe.py" $out *> "$out\launch_probe.log"
 } else {
   & $py "$in\paint_probe.py" $params.mode $out *> "$out\paint_probe.log"
 }

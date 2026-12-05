@@ -282,6 +282,11 @@
         // Like aar for unknown sessions: `{}` instead of null.
         return agentSay({ jsonrpc: "2.0", id, result: {} });
       }
+      case "session/resume":
+        // Like aar: reattach (other tool servers), no history replay.
+        window.__shim.resumes = [...(window.__shim.resumes ?? []), params];
+        sessionGates[params.sessionId] = gateOf(params);
+        return setTimeout(() => agentSay({ jsonrpc: "2.0", id, result: {} }), 5);
       case "session/prompt":
         window.__shim.lastPromptImages = params.prompt.filter((b) => b.type === "image");
         return void runPrompt(id, params.sessionId, params.prompt.map((b) => b.text).join(" "));
@@ -450,10 +455,12 @@
           window.__shim.gates[args.token] = { enabled: args.enabled, browser: args.enabled && args.browser };
           return null;
         case "agent_mcp_servers": {
-          // Like Rust: the desktop server only on Windows, only with a switch.
+          // Like Rust: the desktop server only on Windows, only with a switch; aar
+          // gets the stand-in that asks for it until the widget wants the full one.
           const desktop = settings.desktopControl && args.gate && (window.__shimPlatform ?? "windows") === "windows";
+          const offer = !args.full && !settings.agent;
           const out = desktop
-            ? [{ name: "windows", command: "C:/Aar/python/python.exe", args: ["-m", "windows_mcp.server"],
+            ? [{ name: "windows", command: "C:/Aar/python/python.exe", args: ["-m", offer ? "windows_mcp.offer" : "windows_mcp.server"],
                 env: [{ name: "WINDOWS_MCP_GATE", value: args.gate }] }]
             : [];
           for (const m of settings.mcpServers.filter((m) => m.enabled)) {

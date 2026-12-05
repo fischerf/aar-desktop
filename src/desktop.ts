@@ -117,13 +117,20 @@ export interface SessionTools {
   servers: McpServer[];
   /** Token of the switch; null = this session has no desktop server. */
   gate: string | null;
+  /** The session has the full desktop server, not just its stand-in that asks for it. */
+  full: boolean;
 }
 
 interface Mode {
   gate: string;
   on: boolean;
   browser: boolean;
+  /** The agent has the full desktop server (else only `windows_mcp.offer`). */
+  full: boolean;
 }
+
+/** Module of the stand-in desktop server (aar's `windows_mcp/offer.py`). */
+const OFFER_MODULE = "windows_mcp.offer";
 
 type Kind = "desktop" | "browser";
 
@@ -169,16 +176,32 @@ export class DesktopControl {
   async tools(): Promise<SessionTools> {
     const token = await invoke<string>("desktop_gate_new").catch(() => null);
     const servers = await invoke<McpServer[]>("agent_mcp_servers", { gate: token }).catch(() => []);
-    const used = servers.some((s) => "env" in s && s.env.some((e) => e.name === GATE_ENV));
-    return { servers, gate: used ? token : null };
+    const desktop = servers.find((s) => "env" in s && s.env.some((e) => e.name === GATE_ENV));
+    const full = !!desktop && !("args" in desktop && desktop.args.includes(OFFER_MODULE));
+    return { servers, gate: desktop ? token : null, full };
   }
 
   /** The session that was started with `tools`. */
   bind(sessionId: string, tools: SessionTools) {
     this.dismiss();
-    if (tools.gate) this.modes.set(sessionId, { gate: tools.gate, on: false, browser: false });
+    if (tools.gate) this.modes.set(sessionId, { gate: tools.gate, on: false, browser: false, full: tools.full });
     else this.modes.delete(sessionId);
     this.refresh();
+  }
+
+  /** Before a message is sent: desktop control was switched on, but the session
+   * only has the stand-in that asks for it. Returns the tool servers to
+   * reattach the session with (full desktop server, same switch), else null. */
+  async upgrade(sessionId: string): Promise<McpServer[] | null> {
+    const m = this.modes.get(sessionId);
+    if (!m || !m.on || m.full) return null;
+    return invoke<McpServer[]>("agent_mcp_servers", { gate: m.gate, full: true }).catch(() => null);
+  }
+
+  /** The session got the servers from `upgrade`. */
+  upgraded(sessionId: string) {
+    const m = this.modes.get(sessionId);
+    if (m) m.full = true;
   }
 
   /** The conversation is left (new chat, another one, restart): its agent side

@@ -249,19 +249,28 @@ pub fn user_mcp_servers(py_rt: Option<&crate::helpers::PyRuntime>, dirs: &McpDir
 
 /// MCP servers shipped with the bundled runtime (currently: Windows desktop
 /// automation in `python/aar-tools/windows_mcp`).
-pub fn bundled_mcp_servers(resource_dir: &Path) -> Vec<McpServer> {
+///
+/// `offer`: while the user has not switched desktop control on, the agent gets
+/// `windows_mcp.offer` instead – one tool to ask for it rather than 14 tool
+/// descriptions (~4000 tokens) in every request. Runtimes without it get the
+/// full server as before.
+pub fn bundled_mcp_servers(resource_dir: &Path, offer: bool) -> Vec<McpServer> {
     let Some(py) = bundled_python(resource_dir) else { return vec![] };
-    let server = resource_dir.join("python").join("aar-tools").join("windows_mcp").join("server.py");
-    if !cfg!(windows) || !server.is_file() {
+    let dir = resource_dir.join("python").join("aar-tools").join("windows_mcp");
+    if !cfg!(windows) || !dir.join("server.py").is_file() {
         return vec![];
     }
+    let module = if offer && dir.join("offer.py").is_file() { OFFER_MODULE } else { "windows_mcp.server" };
     vec![McpServer {
         name: "windows".into(),
         command: py.to_string_lossy().into_owned(),
-        args: vec!["-m".into(), "windows_mcp.server".into()],
+        args: vec!["-m".into(), module.into()],
         env: python_env(),
     }]
 }
+
+/// Module of the desktop server's stand-in while desktop control is off.
+pub const OFFER_MODULE: &str = "windows_mcp.offer";
 
 /// `site-packages` of a `pip install --prefix <dir>` tree: `Lib\site-packages`
 /// on Windows, `lib/python3.X/site-packages` elsewhere (all versions found, so

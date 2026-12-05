@@ -247,6 +247,12 @@ export class AcpClient {
     return { sessionId, configOptions: r?.configOptions ?? [] };
   }
 
+  /** Reattach an open session with other tool servers, without replaying its
+   * history (ACP `session/resume`; aar answers it, see `sessionCapabilities.resume`). */
+  async resumeSession(sessionId: string, cwd: string, mcpServers: McpServer[] = [], systemPrompt = ""): Promise<void> {
+    await this.request("session/resume", { sessionId, ...this.sessionParams(cwd, mcpServers, systemPrompt) });
+  }
+
   /** Saved conversations via ACP `session/list` (agents other than aar), all pages. */
   async listSessions(cwd: string): Promise<AcpSessionInfo[]> {
     const out: AcpSessionInfo[] = [];

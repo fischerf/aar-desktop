@@ -10,6 +10,8 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\sandbox\desktop.ps1 -Mode script       # Paint sunset without LLM
 #   powershell -ExecutionPolicy Bypass -File scripts\sandbox\desktop.ps1 -Mode widget -SkipPaint -Tasks all  # the real widget, driven like a user
 #   powershell -ExecutionPolicy Bypass -File scripts\sandbox\desktop.ps1 -Mode edge-probe -SkipPaint  # Edge via MCP, no LLM
+#   powershell -ExecutionPolicy Bypass -File scripts\sandbox\desktop.ps1 -Mode draw           # Paint sunset with paint_draw, no LLM
+#   powershell -ExecutionPolicy Bypass -File scripts\sandbox\desktop.ps1 -Mode launch-probe -SkipPaint  # started programs outlive the server
 #
 # The host's Ollama runs the model on its GPU; -Cpu asks it for processor only
 # (num_gpu 0). qwen3.8 is too slow on the processor - test it with the GPU only.
@@ -22,7 +24,7 @@
 #   and Microsoft.WindowsAppRuntime.2 (see Get-AppxPackage Microsoft.Paint).Dependencies.
 param(
   [string]$Root = "E:\Windows_Sandbox",
-  [ValidateSet("tasks", "widget", "probe", "script", "edge-probe")][string]$Mode = "tasks",
+  [ValidateSet("tasks", "widget", "probe", "script", "draw", "edge-probe", "launch-probe")][string]$Mode = "tasks",
   [string]$Tasks = "all",
   [string]$Model = "qwen3.8:latest",
   [int]$NumCtx = 32768,
@@ -43,7 +45,7 @@ Remove-Item -Recurse -Force $in, $out -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $in, $out | Out-Null
 $setup = Get-ChildItem (Join-Path $repo "dist\Aar_*_x64-setup.exe") | Sort-Object LastWriteTime | Select-Object -Last 1
 if (-not $setup) { throw "No installer in dist\ - run scripts/wsl/build.sh first" }
-Copy-Item $setup.FullName, "$repo\tests\sandbox\desktop_inside.ps1", "$repo\tests\sandbox\webview_fix.ps1","$repo\tests\sandbox\desktop_tasks.py", "$repo\tests\sandbox\paint_probe.py", "$repo\tests\sandbox\edge_probe.py", "$repo\tests\sandbox\widget_driver.py", "$repo\tests\sandbox\gate_probe.py","$repo\tests\sandbox\e2e_agent.py" $in
+Copy-Item $setup.FullName, "$repo\tests\sandbox\desktop_inside.ps1", "$repo\tests\sandbox\webview_fix.ps1","$repo\tests\sandbox\desktop_tasks.py", "$repo\tests\sandbox\paint_probe.py", "$repo\tests\sandbox\edge_probe.py", "$repo\tests\sandbox\widget_driver.py", "$repo\tests\sandbox\gate_probe.py","$repo\tests\sandbox\e2e_agent.py", "$repo\tests\sandbox\launch_probe.py" $in
 if ($AarSrc) {
   robocopy "$AarSrc\tools\windows_mcp" "$in\override\windows_mcp" /E /XD __pycache__ /NFL /NDL /NJH /NJS | Out-Null
   Copy-Item "$AarSrc\agent\extensions\mcp.py" "$in\override\aar_mcp.py"

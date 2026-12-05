@@ -112,6 +112,7 @@ async function run(colorScheme) {
   const newSess = await page.evaluate(() => window.__shim.sent.find((m) => m.method === "session/new"));
   check(newSess?.params?.mcpServers?.[0]?.name === "windows", "windows MCP server passed in session/new");
   check(newSess?.params?.mcpServers?.[0]?.env?.some((e) => e.name === "WINDOWS_MCP_GATE"), "desktop server gets this conversation's switch");
+  check(newSess?.params?.mcpServers?.[0]?.args?.includes("windows_mcp.offer"), "desktop control off: only the server that asks for it");
 
   // "Programme bedienen" is off until the user switches it on, per conversation.
   const gateState = () => page.evaluate(() => {
@@ -134,6 +135,13 @@ async function run(colorScheme) {
   await page.waitForFunction(() => !document.querySelector("#btn-send.stop"));
   check((await gateState()).enabled === true && (await gateState()).browser === false, "desktop control switched on, browser still blocked");
   check((await page.locator(".msg.user").last().innerText()).includes("bitte mach weiter"), "after the yes the agent is told to continue");
+  const attach = await page.evaluate(() => {
+    const order = window.__shim.sent.map((m) => m.method);
+    return { resumes: window.__shim.resumes ?? [], resumeAt: order.lastIndexOf("session/resume"), promptAt: order.lastIndexOf("session/prompt") };
+  });
+  check(attach.resumes.length === 1 && attach.resumes[0].mcpServers[0].args.includes("windows_mcp.server")
+    && attach.resumes[0].mcpServers[0].env.some((e) => e.name === "WINDOWS_MCP_GATE") && attach.resumeAt < attach.promptAt,
+    "switched on: the session gets the full desktop server before the next message (session/resume)");
   check(await page.isVisible("#desktop-bar") && (await page.innerText("#desktop-bar-text")).includes("Programme bedienen")
     && (await page.getAttribute("#btn-desktop", "aria-pressed")) === "true", "desktop control: bar shows it is on");
   // The user's own browser needs a second yes.

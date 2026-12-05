@@ -6,6 +6,7 @@ mod agent_log;
 mod agent_process;
 mod autostart;
 mod desktop_gate;
+mod odr;
 mod helpers;
 mod files;
 mod llm_config;
@@ -346,19 +347,35 @@ fn agent_stderr_since(proc_: State<AgentProcess>, mark: u64) -> String {
 /// `gate` (from `desktop_gate_new`) is this conversation's switch for the
 /// desktop server: without one, or with a runtime whose server does not know
 /// the switch, the agent does not get the server at all.
+///
+/// `full`: the desktop server with all its tools. Without it aar gets only the
+/// stand-in that asks for desktop control (the widget reattaches the session
+/// with the full server once the user said yes, `session/resume`); other agents
+/// always get the full server, switched by the gate alone.
 #[tauri::command]
-fn agent_mcp_servers(app: AppHandle, state: State<AppState>, gate: Option<String>) -> Vec<agent_process::AcpMcpServer> {
+fn agent_mcp_servers(
+    app: AppHandle,
+    state: State<AppState>,
+    gate: Option<String>,
+    full: Option<bool>,
+) -> Vec<agent_process::AcpMcpServer> {
     let s = state.settings.lock().unwrap().clone();
     let Ok(dir) = app.path().resource_dir() else { return vec![] };
     let mut out: Vec<agent_process::AcpMcpServer> = vec![];
     let gate_file = gate.as_deref().and_then(|t| desktop_gate::path(&app, t));
+    let offer = !full.unwrap_or(false) && s.foreign_agent().is_none();
     if let (true, Some(file), true) = (s.desktop_control, gate_file, desktop_gate::supported(&dir)) {
-        for mut server in agent_process::bundled_mcp_servers(&dir) {
+        for mut server in agent_process::bundled_mcp_servers(&dir, offer) {
             server.env.push(agent_process::EnvVar {
                 name: desktop_gate::GATE_ENV.into(),
                 value: file.to_string_lossy().into_owned(),
             });
             out.push(agent_process::AcpMcpServer::Stdio(server));
+        }
+        // Windows' own agent connectors (File Explorer, Settings, apps) come with
+        // the full desktop server, i.e. after the user's yes in this conversation.
+        if full == Some(true) && !out.is_empty() {
+            out.extend(odr::servers().into_iter().map(agent_process::AcpMcpServer::Stdio));
         }
     }
     if let Some(photos) = photos::mcp_server(&app, &s) {
@@ -969,7 +986,7 @@ fn diagnose(path: &str) {
             .map(|p| p.to_string_lossy().into_owned()),
         "bundledHelpers": res.as_deref().is_some_and(agent_process::bundled_helpers),
         "aarOnPath": agent_process::resolve_program("aar").map(|p| p.to_string_lossy().into_owned()),
-        "mcpServers": res.as_deref().map(agent_process::bundled_mcp_servers).unwrap_or_default(),
+        "mcpServers": res.as_deref().map(|d| agent_process::bundled_mcp_servers(d, false)).unwrap_or_default(),
     });
     let _ = std::fs::write(path, serde_json::to_string_pretty(&report).unwrap_or_default());
 }
