@@ -439,7 +439,9 @@ made locally.
 
 By default Aar Desktop uses the aar that comes with it. If you develop aar yourself or want a specific version,
 enter your own program under ⚙ → *General* → *Advanced* → *Agent program*, for example
-`C:\Python312\Scripts\aar.exe`. Leave the field empty to use the bundled aar again.
+`C:\Python312\Scripts\aar.exe`. Leave the field empty to use the bundled aar again. Operating programs needs
+aar **0.5.0 or newer** (`pip install "aar-agent[all] @ git+https://github.com/fischerf/aar.git@v0.5.0"`); with
+an older aar the desktop tools are not offered.
 
 Extensions and tool servers are always installed with **the Python that runs aar** – the bundled one, or the
 Python that belongs to your agent program (`…\Scripts\aar.exe` → `…\python.exe`). The *Extensions* tab then
