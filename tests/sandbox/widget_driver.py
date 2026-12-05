@@ -105,8 +105,11 @@ def check_report_pdf(answer: str) -> tuple[bool, str]:
 
 def check_date(answer: str) -> tuple[bool, str]:
     today = time.localtime()
+    months = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September",
+              "Oktober", "November", "Dezember"]
     forms = {time.strftime("%d.%m.%Y", today), time.strftime("%Y-%m-%d", today),
-             f"{today.tm_mday}.{today.tm_mon}.{today.tm_year}"}
+             f"{today.tm_mday}.{today.tm_mon}.{today.tm_year}",
+             f"{today.tm_mday}. {months[today.tm_mon - 1]} {today.tm_year}"}
     return any(f in answer for f in forms), f"expected one of {sorted(forms)}"
 
 
@@ -146,7 +149,9 @@ def painted_share(hwnd: int) -> float:
 
 
 def check_paint_chip(answer: str) -> tuple[bool, str]:
-    wins = [w for w in uia.list_windows() if (w.process or "").lower() == "mspaint.exe"]
+    # Paint's tooltips and menus are own "PopupHost" windows: judge the picture window.
+    wins = [w for w in uia.list_windows()
+            if (w.process or "").lower() == "mspaint.exe" and w.title != "PopupHost"]
     share = painted_share(wins[0].handle) if wins else 0.0
     return share > 0.05, f"paint={[w.title for w in wins]} painted={share:.0%} (picture: screenshot)"
 
@@ -378,7 +383,7 @@ def run(hwnd: int, name: str, task: Task) -> dict:
         ok, detail = ok and ok_card, f"{detail} card={card}"
     shot(hwnd, f"widget-{name}.png")
     for w in uia.list_windows():
-        if (w.process or "").lower() == task.window:
+        if (w.process or "").lower() == task.window and w.title != "PopupHost":
             shot(w.handle, f"widget-{name}-target.png")
             break
     log(f"[{name}] {'PASS' if ok else 'FAIL'} {seconds}s approvals={approvals} {detail}")

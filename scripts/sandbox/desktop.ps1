@@ -11,6 +11,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\sandbox\desktop.ps1 -Mode widget -SkipPaint -Tasks all  # the real widget, driven like a user
 #   powershell -ExecutionPolicy Bypass -File scripts\sandbox\desktop.ps1 -Mode edge-probe -SkipPaint  # Edge via MCP, no LLM
 #   powershell -ExecutionPolicy Bypass -File scripts\sandbox\desktop.ps1 -Mode draw           # Paint sunset with paint_draw, no LLM
+#   powershell -ExecutionPolicy Bypass -File scripts\sandbox\desktop.ps1 -Mode cover          # what covers Paint's canvas after a colour change
 #   powershell -ExecutionPolicy Bypass -File scripts\sandbox\desktop.ps1 -Mode launch-probe -SkipPaint  # started programs outlive the server
 #
 # The host's Ollama runs the model on its GPU; -Cpu asks it for processor only
@@ -24,7 +25,7 @@
 #   and Microsoft.WindowsAppRuntime.2 (see Get-AppxPackage Microsoft.Paint).Dependencies.
 param(
   [string]$Root = "E:\Windows_Sandbox",
-  [ValidateSet("tasks", "widget", "probe", "script", "draw", "edge-probe", "launch-probe")][string]$Mode = "tasks",
+  [ValidateSet("tasks", "widget", "probe", "script", "draw", "cover", "edge-probe", "launch-probe")][string]$Mode = "tasks",
   [string]$Tasks = "all",
   [string]$Model = "qwen3.8:latest",
   [int]$NumCtx = 32768,
