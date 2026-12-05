@@ -125,7 +125,8 @@ the command `aar-desktop` in the system settings instead (starting it again open
 ## Features
 
 - **Operates programs for you** – opens apps, clicks buttons, types text and reads what is on the screen,
-  using Windows UI Automation.
+  using Windows UI Automation. In Paint it paints whole pictures shape by shape with Paint's own tools. On Windows
+  builds that offer them, Windows' own agent connectors (File Explorer, Settings) are added as well.
 - **Always asks first** – every change appears as a card with *Allow* or *Deny*; you can also allow an action
   for the conversation or permanently (never for commands or deleting) and revoke it any time under ⚙. You can
   also choose *Ask first*, *Work without asking* or *Read only* per conversation.
@@ -146,6 +147,8 @@ the command `aar-desktop` in the system settings instead (starting it again open
   *Open* / *Show in folder* for every new file.
 - **A mascot with moods** – ready, listening, thinking, working, asking for permission, happy, sleeping and
   more, so you always see what Aar is doing.
+- **Stays up to date** – new versions appear as a card in the chat (*Update now*, *Later*, *Skip*); updates are
+  signed, keep your settings and conversations, and *Install previous version* goes back if needed.
 - **Speaks your language** – English, German and Simplified Chinese.
 - **Local first** – once set up, it works without an internet connection using Ollama; cloud providers are
   optional.
