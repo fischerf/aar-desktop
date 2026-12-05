@@ -173,6 +173,10 @@ TASKS = {
     "sug-news": Task("", check_news, chip="Nachrichten von heute"),
     "sug-paint": Task("", check_paint_chip, "mspaint.exe", chip="In Paint malen"),
     "sug-paint-ask": Task("", check_paint_chip, "mspaint.exe", chip="In Paint malen", ask=True),
+    # Typed with the switch off: the agent only has the tool that asks for it
+    # (windows_mcp.offer); after the yes the widget reattaches the full server.
+    "paint-typed": Task("Male bitte einen Sonnenuntergang in Paint.", check_paint_chip, "mspaint.exe",
+                        ask=True),
     "sug-downloads": Task("", check_downloads, "", chip="Download-Ordner ansehen", reset=fill_downloads),
     "sug-letter": Task("", check_letter, "", chip="Einladung schreiben"),
     "date": Task("Welches Datum haben wir heute? Antworte nur mit dem Datum.", check_date, ""),
@@ -337,8 +341,19 @@ def run(hwnd: int, name: str, task: Task) -> dict:
     wait_for(lambda: button(root, "Abbrechen"), 20, "the turn to start")
 
     approvals, seen = 0, set()
+    switched = False
     while time.time() - t0 < TURN_TIMEOUT:
         try:
+            if task.ask and not task.chip and not switched and (yes := by_id(root, "btn-desktop-on")):
+                # The agent asked for desktop control: say yes, then wait for the
+                # widget's "bitte mach weiter" turn.
+                log(f"[{name}] agent asked, card: {yes.Name!r} {gate_state()}")
+                press(yes)
+                switched = True
+                wait_for(lambda: "bitte mach weiter" in chat_text(hwnd), 600, "the continue message")
+                wait_for(lambda: button(root, "Abbrechen"), 60, "the continued turn")
+                log(f"[{name}] continued: {gate_state()}")
+                continue
             for b in find_all(root, lambda c: c.ControlTypeName == "ButtonControl"
                               and c.Name == "Erlauben"):
                 rid = tuple(b.GetRuntimeId())
