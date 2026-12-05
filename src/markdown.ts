@@ -47,15 +47,17 @@ export function renderMarkdown(src: string): string {
     }
 
     const ul = line.match(/^\s*[-*•]\s+(.*)$/);
-    const ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    const ol = line.match(/^\s*(\d{1,9})[.)]\s+(.*)$/);
     if (ul || ol) {
       const kind = ul ? "ul" : "ol";
       if (list !== kind) {
         closeList();
-        html.push(`<${kind}>`);
+        // A list keeps its first number ("5. Dezember 2026" is a date, not item 1).
+        const start = ol ? Number(ol[1]) : 1;
+        html.push(kind === "ol" && start !== 1 ? `<ol start="${start}">` : `<${kind}>`);
         list = kind;
       }
-      html.push(`<li>${inline((ul ?? ol)![1])}</li>`);
+      html.push(`<li>${inline(ul ? ul[1] : ol![2])}</li>`);
       i++;
       continue;
     }

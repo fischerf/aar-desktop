@@ -83,6 +83,7 @@ async function run(colorScheme) {
   const agentHtml = await page.locator(".msg.agent").last().innerHTML();
   check(agentHtml.includes("<li>") && agentHtml.includes("<code>datei</code>"), "markdown rendered");
   check(!agentHtml.includes("<b>") && agentHtml.includes("&lt;b&gt;"), "HTML from agent is escaped");
+  check(/<ol start="5"><li>Dezember 2026\s*<\/li>/.test(agentHtml), "numbered line keeps its number (a date stays 5.)");
   check(await page.locator(".thought").count() === 1, "thought block shown");
   const ctxText = await page.innerText("#ctx-text");
   const ctxTip = await page.getAttribute("#ctx-meter", "data-tip");
