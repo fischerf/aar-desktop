@@ -7,7 +7,6 @@ import {
   AcpClient,
   RpcError,
   type ConfigOption,
-  type McpServer,
   type PermissionOption,
   type PermissionRequest,
   type SessionUpdate,
@@ -22,7 +21,19 @@ import { photoResultCard, PhotosView } from "./photos";
 import { applyStatic, lang, LANG_NAMES, LANGS, locale, onLangChange, resolveLang, setLang, strings } from "./i18n";
 import { Grants, isRisky, permText, renderGrantList, toolLabel } from "./permissions";
 import { HistoryView } from "./history";
+import { DesktopControl } from "./desktop";
+import { Updates } from "./updates";
 import { isWindows, loadPlatform } from "./platform";
+import {
+  agentName,
+  describeAgent,
+  detectAgents,
+  ensureAgentReady,
+  fillAgentSelect,
+  isForeignAgent,
+  loginHint,
+  type FoundAgent,
+} from "./agents";
 
 interface CustomProvider {
   id: string;
@@ -34,6 +45,11 @@ interface CustomProvider {
 }
 
 interface Settings {
+  /** "" = aar, a preset id (claude, codex, …) or "custom" (see agents.ts). */
+  agent?: string;
+  /** Own ACP program for agent "custom" (agentCommand/agentArgs are aar's). */
+  customCommand?: string;
+  customArgs?: string[];
   agentCommand: string;
   agentArgs: string[];
   workingDir: string;
@@ -59,6 +75,9 @@ interface Settings {
   customProviders?: CustomProvider[];
   /** Tools allowed permanently (the widget answers aar's permission requests). */
   allowedTools?: string[];
+  /** Look for a new release at start (default on); release the user skipped. */
+  updateCheck?: boolean;
+  updateSkip?: string;
   anchorRight?: number | null;
   anchorBottom?: number | null;
 }
@@ -78,12 +97,18 @@ const t = strings({
     thisConversation: "Dieses Gespräch",
     abilities: "Fähigkeiten",
     desktopControl: "Programme auf diesem PC bedienen",
-    desktopControlHint: "Aar kann Fenster lesen, Programme starten, klicken und tippen – und fragt vor jeder Änderung um Erlaubnis.",
+    desktopControlHint: "Aar kann Fenster lesen, Programme starten, klicken und tippen. Du schaltest das in jedem Gespräch selbst ein (🖱 oben in der Leiste); für deinen Browser gibt es eine eigene Erlaubnis.",
     autostart: "Beim Anmelden automatisch starten",
     languageHead: "Sprache",
     languageLabel: "Sprache der Oberfläche",
     languageAuto: "Automatisch (Systemsprache)",
     connectionHead: "Sprachmodell-Verbindung",
+    agentHead: "Agent",
+    agentLabel: "Wer antwortet?",
+    customProgram: "Programm",
+    customProgramExample: "z. B. gemini oder C:\\Programme\\agent.exe",
+    customArgsHint: "(z. B. „acp“ oder „--acp“)",
+    customProgramRequired: "Bitte das Programm des eigenen Agenten eintragen.",
     profile: "Profil / Anbieter",
     serverAddress: "Server-Adresse",
     emptyFromProfile: "(leer = aus Profil)",
@@ -139,6 +164,7 @@ const t = strings({
     setupIntro: "Aar nutzt ein Sprachmodell, das direkt auf diesem Computer läuft – deine Daten bleiben hier. Ich richte alles automatisch ein.",
     setupTabLocal: "Lokal (Ollama)",
     setupTabCloud: "Cloud / Eigener Anbieter",
+    setupTabAgent: "Anderer Agent",
     stepHw: "Computer prüfen",
     stepModel: "Sprachmodell wählen",
     stepOllama: "Modell-Server (Ollama)",
@@ -159,6 +185,8 @@ const t = strings({
     agentEnded: "Der Agent wurde beendet.",
     agentCrashed: "Der Agent ist abgestürzt (Code {code}).",
     connectFailed: "Verbindung zu Aar fehlgeschlagen: {error}",
+    connectFailedAgent: "Verbindung zu {name} fehlgeschlagen: {error}",
+    agentNoImages: "{name} kann keine Bilder annehmen – ich schicke nur den Text.",
     welcomeSetup: "Willkommen! Bevor es losgeht, richte ich das Sprachmodell auf diesem Computer ein.",
     setupNow: "Jetzt einrichten",
     ollamaDown: "Der lokale Modell-Server (Ollama) läuft nicht oder ist nicht installiert. Ich kann ihn für dich einrichten.",
@@ -167,6 +195,7 @@ const t = strings({
     modelMissingLocal: "Das Modell „{model}“ gibt es auf dem Server nicht. Wähle unter ⚙ → Sprachmodell-Verbindung ein anderes Profil oder Modell – oder lass mich ein passendes Modell herunterladen.",
     availableModels: "Vorhandene Modelle: {models}",
     newChatFailed: "Neues Gespräch fehlgeschlagen: {error}",
+    desktopAttachFailed: "Programme bedienen konnte nicht eingeschaltet werden: {error}",
     greeting: "Hallo! Ich bin Aar 🦅 – frag mich einfach, ich helfe dir gern.",
     cancelled: "Abgebrochen.",
     limitReached: "Ich musste hier aufhören (Limit erreicht). Schreib „weiter“, dann mache ich weiter.",
@@ -251,6 +280,7 @@ const t = strings({
     optionChangeFailed: "Konnte {name} nicht ändern: {error}",
     reconnecting: "Verbinde neu …",
     setupDone: "Fertig eingerichtet – ich nutze jetzt {model}. Frag mich etwas!",
+    agentSwitched: "Ab jetzt antwortet {name}. Frag mich etwas!",
     mcpUnavailable: "Der Werkzeug-Server „{name}“ ist nicht verfügbar. Prüfe ihn unter ⚙ → Werkzeuge.",
     mcpFailed: "Die Werkzeug-Server konnten nicht gestartet werden.",
     tabPhotos: "Fotos",
@@ -295,12 +325,18 @@ const t = strings({
     thisConversation: "This conversation",
     abilities: "Abilities",
     desktopControl: "Operate programs on this PC",
-    desktopControlHint: "Aar can read windows, start programs, click and type – and asks for permission before every change.",
+    desktopControlHint: "Aar can read windows, start programs, click and type. You switch this on yourself in every conversation (🖱 in the bar at the top); your browser has its own permission.",
     autostart: "Start automatically when signing in",
     languageHead: "Language",
     languageLabel: "Display language",
     languageAuto: "Automatic (system language)",
     connectionHead: "Language model connection",
+    agentHead: "Agent",
+    agentLabel: "Who answers?",
+    customProgram: "Program",
+    customProgramExample: "e.g. gemini or C:\\Programs\\agent.exe",
+    customArgsHint: "(e.g. “acp” or “--acp”)",
+    customProgramRequired: "Please enter the program of your own agent.",
     profile: "Profile / provider",
     serverAddress: "Server address",
     emptyFromProfile: "(empty = from profile)",
@@ -356,6 +392,7 @@ const t = strings({
     setupIntro: "Aar uses a language model that runs right on this computer – your data stays here. I'll set everything up automatically.",
     setupTabLocal: "Local (Ollama)",
     setupTabCloud: "Cloud / Custom provider",
+    setupTabAgent: "Other agent",
     stepHw: "Check computer",
     stepModel: "Choose language model",
     stepOllama: "Model server (Ollama)",
@@ -375,6 +412,8 @@ const t = strings({
     agentEnded: "The agent has stopped.",
     agentCrashed: "The agent crashed (code {code}).",
     connectFailed: "Could not connect to Aar: {error}",
+    connectFailedAgent: "Could not connect to {name}: {error}",
+    agentNoImages: "{name} cannot take pictures – I'm only sending the text.",
     welcomeSetup: "Welcome! Before we start, I'll set up the language model on this computer.",
     setupNow: "Set up now",
     ollamaDown: "The local model server (Ollama) is not running or not installed. I can set it up for you.",
@@ -383,6 +422,7 @@ const t = strings({
     modelMissingLocal: "The model “{model}” does not exist on the server. Choose another profile or model under ⚙ → Language model connection – or let me download a suitable model.",
     availableModels: "Available models: {models}",
     newChatFailed: "Could not start a new conversation: {error}",
+    desktopAttachFailed: "Could not switch on operating programs: {error}",
     greeting: "Hello! I'm Aar 🦅 – just ask me, I'm happy to help.",
     cancelled: "Cancelled.",
     limitReached: "I had to stop here (limit reached). Write “continue” and I'll carry on.",
@@ -467,6 +507,7 @@ const t = strings({
     optionChangeFailed: "Could not change {name}: {error}",
     reconnecting: "Reconnecting …",
     setupDone: "All set – I'm now using {model}. Ask me something!",
+    agentSwitched: "From now on {name} answers. Ask me something!",
     mcpUnavailable: "The tool server “{name}” is not available. Check it under ⚙ → Tools.",
     mcpFailed: "The tool servers could not be started.",
     tabPhotos: "Photos",
@@ -511,12 +552,18 @@ const t = strings({
     thisConversation: "当前对话",
     abilities: "能力",
     desktopControl: "操作这台电脑上的程序",
-    desktopControlHint: "Aar 可以读取窗口、启动程序、点击和输入 – 每次更改前都会征求你的同意。",
+    desktopControlHint: "Aar 可以读取窗口、启动程序、点击和输入。你需要在每次对话中自行开启（顶部栏的 🖱）；浏览器需要单独允许。",
     autostart: "登录时自动启动",
     languageHead: "语言",
     languageLabel: "界面语言",
     languageAuto: "自动（系统语言）",
     connectionHead: "语言模型连接",
+    agentHead: "代理",
+    agentLabel: "由谁回答？",
+    customProgram: "程序",
+    customProgramExample: "例如 gemini 或 C:\\Programs\\agent.exe",
+    customArgsHint: "（例如“acp”或“--acp”）",
+    customProgramRequired: "请填写自定义代理的程序。",
     profile: "配置 / 提供方",
     serverAddress: "服务器地址",
     emptyFromProfile: "（留空 = 使用配置中的值）",
@@ -572,6 +619,7 @@ const t = strings({
     setupIntro: "Aar 使用直接运行在这台电脑上的语言模型 – 你的数据不会离开这里。我会自动完成所有设置。",
     setupTabLocal: "本地 (Ollama)",
     setupTabCloud: "云端 / 自定义提供方",
+    setupTabAgent: "其他代理",
     stepHw: "检查电脑",
     stepModel: "选择语言模型",
     stepOllama: "模型服务器（Ollama）",
@@ -591,6 +639,8 @@ const t = strings({
     agentEnded: "代理已停止。",
     agentCrashed: "代理崩溃了（代码 {code}）。",
     connectFailed: "无法连接 Aar：{error}",
+    connectFailedAgent: "无法连接 {name}：{error}",
+    agentNoImages: "{name} 无法接收图片 – 我只发送文字。",
     welcomeSetup: "欢迎！开始之前，我先在这台电脑上设置语言模型。",
     setupNow: "立即设置",
     ollamaDown: "本地模型服务器（Ollama）未运行或未安装。我可以帮你设置。",
@@ -599,6 +649,7 @@ const t = strings({
     modelMissingLocal: "服务器上没有模型“{model}”。请在 ⚙ → 语言模型连接 中选择其他配置或模型 – 或者让我下载一个合适的模型。",
     availableModels: "现有模型：{models}",
     newChatFailed: "无法开始新对话：{error}",
+    desktopAttachFailed: "无法开启程序操作：{error}",
     greeting: "你好！我是 Aar 🦅 – 有问题尽管问，我很乐意帮忙。",
     cancelled: "已取消。",
     limitReached: "我不得不在这里停下（已达上限）。输入“继续”，我就接着做。",
@@ -683,6 +734,7 @@ const t = strings({
     optionChangeFailed: "无法更改{name}：{error}",
     reconnecting: "正在重新连接…",
     setupDone: "设置完成 – 我现在使用 {model}。问我点什么吧！",
+    agentSwitched: "从现在起由 {name} 回答。问我点什么吧！",
     mcpUnavailable: "工具服务器“{name}”不可用。请在 ⚙ → 工具 中检查。",
     mcpFailed: "无法启动工具服务器。",
     tabPhotos: "照片",
@@ -742,6 +794,10 @@ interface EndpointCheck {
 }
 
 const LAST_SESSION_KEY = "aar-ui:last-session";
+/** Agent of the running connection ("" = aar); session ids belong to one agent. */
+let agentId = "";
+const foreign = () => isForeignAgent(agentId);
+const lastKey = () => (foreign() ? `${LAST_SESSION_KEY}:${agentId}` : LAST_SESSION_KEY);
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 const app = $("app");
@@ -835,6 +891,8 @@ async function connect(resume = true) {
   const myTry = ++connectTry;
   connecting = true;
   connected = false;
+  desktop.leave(sessionId);
+  followUp = null;
   sessionId = null;
   opening = null;
   turnGen++;
@@ -849,15 +907,22 @@ async function connect(resume = true) {
   llm.check = "";
   llm.problem = false;
   early = [];
+  agentId = (await invoke<Settings>("get_settings").catch(() => null))?.agent ?? "";
+  // Names for the picker in the settings (and the hints when it cannot start).
+  if (foreign()) void detectAgents().then((found) => (foundAgents = found));
+  updateHistoryButton();
   try {
-    await client.start();
+    await client.start(foreign());
+    updateHistoryButton();
     const cwd = await invoke<string>("agent_working_dir");
-    const last = resume ? localStorage.getItem(LAST_SESSION_KEY) : null;
+    const canLoad = !foreign() || !!client.caps.loadSession;
+    const last = resume && canLoad ? localStorage.getItem(lastKey()) : null;
     let info = null;
+    let tools = await desktop.tools();
     if (last) {
       clearMessages();
       try {
-        info = await client.loadSession(last, cwd, await mcpServers());
+        info = await client.loadSession(last, cwd, tools.servers, await agentRules());
       } catch (e) {
         console.warn("session/load failed", e);
       }
@@ -865,36 +930,53 @@ async function connect(resume = true) {
       if (!info) clearMessages();
     }
     if (!info) {
-      info = await client.newSession(cwd, await mcpServers());
+      tools = await desktop.tools();
+      info = await client.newSession(cwd, tools.servers, await agentRules());
       greet();
     }
     sessionId = info.sessionId;
+    desktop.bind(sessionId, tools);
     configOptions = info.configOptions;
     flushEarly();
     finishStreaming();
-    localStorage.setItem(LAST_SESSION_KEY, sessionId);
+    localStorage.setItem(lastKey(), sessionId);
     llm.check = t("checkingModel");
     llm.problem = false;
     connected = true;
     mascot.set("idle");
     const gen = ++connectGen;
     const mine = () => gen === connectGen && connected;
-    void preflight((text) => {
-      if (!mine()) return;
-      llm.check = text;
-      refreshStatus(mascot.current);
-    }).then((ok) => {
-      if (!mine()) return;
+    // Another agent manages its model itself: nothing for the widget to check.
+    if (foreign()) {
       llm.check = "";
-      llm.problem = !ok;
-      refreshStatus(mascot.current);
-    });
+    } else {
+      void preflight((text) => {
+        if (!mine()) return;
+        llm.check = text;
+        refreshStatus(mascot.current);
+      }).then((ok) => {
+        if (!mine()) return;
+        llm.check = "";
+        llm.problem = !ok;
+        refreshStatus(mascot.current);
+      });
+    }
   } catch (e) {
     mascot.set("offline");
     // Overtaken (stopped for a restart, or asked again): not a failure to report.
     if (myTry === connectTry && connectAgain === null) {
       const stderr = await invoke<string>("agent_stderr").catch(() => "");
-      addError(t("connectFailed", { error: errText(e) }), stderr, true);
+      if (foreign()) {
+        // Most often: not signed in to the agent (ACP auth_required = -32000).
+        const hint = await loginHint(agentId);
+        const name = client.agentTitle || (await agentName(agentId));
+        const details = [hint, stderr].filter(Boolean).join("\n\n");
+        addError(t("connectFailedAgent", { name, error: errText(e) }), details, [
+          { label: t("toSettings"), primary: true, run: () => void openSettings() },
+        ]);
+      } else {
+        addError(t("connectFailed", { error: errText(e) }), stderr, true);
+      }
     }
   } finally {
     early = null;
@@ -1112,9 +1194,32 @@ async function downloadModel(model: string, card: HTMLElement) {
   }
 }
 
-/** Tool servers the widget brings along (e.g. Windows desktop control). */
-async function mcpServers(): Promise<McpServer[]> {
-  return invoke<McpServer[]>("agent_mcp_servers").catch(() => []);
+/** The widget's desktop rules for agents that take a system prompt from the
+ * client (aar gets them as files via its environment). */
+async function agentRules(): Promise<string> {
+  if (!foreign() || !client.takesSystemPrompt) return "";
+  return invoke<string>("desktop_rules").catch(() => "");
+}
+
+/** The conversation list needs aar's session files or ACP session/list. */
+function updateHistoryButton() {
+  $("btn-history").hidden = foreign() && !(client.running && client.caps.sessionCapabilities?.list);
+}
+
+/** A message the widget sends for the user once the running answer has ended
+ * (e.g. "please continue" after desktop control was switched on). */
+let followUp: string | null = null;
+
+function askNext(text: string) {
+  if (busy) followUp = text;
+  else sendText(text);
+}
+
+/** Send `text` as the user's message – unless they are typing something themselves. */
+function sendText(text: string) {
+  if (!connected || !sessionId || busy || input.value.trim()) return;
+  input.value = text;
+  void send();
 }
 
 /** Leave the current conversation: cancel its turn, let aar close the session
@@ -1130,17 +1235,19 @@ function leaveSession() {
   currentTurn = null;
   resolveAllPermissions(null);
   finishStreaming();
+  desktop.leave(old);
+  followUp = null;
   sessionId = null;
 }
 
 async function newChat() {
   if (!client.running) {
-    localStorage.removeItem(LAST_SESSION_KEY);
+    localStorage.removeItem(lastKey());
     return connect(false);
   }
   leaveSession();
   const gen = turnGen;
-  localStorage.removeItem(LAST_SESSION_KEY);
+  localStorage.removeItem(lastKey());
   clearMessages();
   ctx.used = null;
   renderContext();
@@ -1149,15 +1256,17 @@ async function newChat() {
   try {
     const cwd = await invoke<string>("agent_working_dir");
     early = [];
-    const info = await client.newSession(cwd, await mcpServers());
+    const tools = await desktop.tools();
+    const info = await client.newSession(cwd, tools.servers, await agentRules());
     if (gen !== turnGen) {
       // Another conversation was opened meanwhile.
       client.closeSession(info.sessionId);
       return;
     }
     sessionId = info.sessionId;
+    desktop.bind(sessionId, tools);
     configOptions = info.configOptions;
-    localStorage.setItem(LAST_SESSION_KEY, sessionId);
+    localStorage.setItem(lastKey(), sessionId);
     greet();
     flushEarly();
     mascot.set("idle");
@@ -1187,7 +1296,8 @@ function showSuggestions() {
     [t("sugLetter"), t("sugLetterPrompt")],
     [t("sugDownloads"), t("sugDownloadsPrompt")],
   ];
-  if (isWindows() && s?.desktopControl !== false) list.splice(1, 0, [t("sugPaint"), t("sugPaintPrompt")]);
+  const paint = t("sugPaint");
+  if (isWindows() && s?.desktopControl !== false) list.splice(1, 0, [paint, t("sugPaintPrompt")]);
   if (s?.photoFolders?.length) list.push([t("sugPhotos"), t("sugPhotosPrompt")]);
   const row = document.createElement("div");
   row.className = "suggestions";
@@ -1199,6 +1309,11 @@ function showSuggestions() {
     b.title = prompt;
     b.addEventListener("click", () => {
       if (!connected || busy) return;
+      // Painting needs desktop control, which the user switches on first.
+      if (label === paint && desktop.available && !desktop.on) {
+        desktop.request("desktop", { then: prompt });
+        return;
+      }
       input.value = prompt;
       void send();
     });
@@ -1259,7 +1374,24 @@ async function send() {
   const stderrMark = await invoke<number>("agent_stderr_mark").catch(() => null);
   try {
     if (!mine()) return;
-    const turn = client.prompt(sid, text, images);
+    // ACP: images only to agents that said they take them (aar always does).
+    const sendImages = client.isAar || client.caps.promptCapabilities?.image ? images : [];
+    if (images.length && !sendImages.length) {
+      addSystem(t("agentNoImages", { name: client.agentTitle || client.agentName || agentId }));
+    }
+    // Desktop control was switched on, but the agent only has the server that
+    // asks for it: reattach the session with the full one (no history replay).
+    const upgrade = await desktop.upgrade(sid);
+    if (upgrade && mine()) {
+      try {
+        await client.resumeSession(sid, await invoke<string>("agent_working_dir"), upgrade, await agentRules());
+        desktop.upgraded(sid);
+      } catch (e) {
+        addError(t("desktopAttachFailed", { error: errText(e) }));
+      }
+    }
+    if (!mine()) return;
+    const turn = client.prompt(sid, text, sendImages);
     currentTurn = turn;
     const reason = await turn;
     if (!mine()) return;
@@ -1309,6 +1441,11 @@ async function send() {
       updateComposer();
       // Add-ons changed during the answer: restart now.
       if (addonsChanged) setTimeout(applyAddonChanges, 0);
+      else if (followUp) {
+        const next = followUp;
+        setTimeout(() => sendText(next), 0);
+      }
+      followUp = null;
     }
   }
 }
@@ -1327,7 +1464,7 @@ async function reportSilentTurn(stderrMark: number | null, mine: () => boolean) 
   // Ollama: HTTP 404 {"error":"model 'gemma4:e4b' not found"}
   const missing = /model ['"]?([^'"\s]+)['"]? not found/i.exec(details)?.[1];
   let actions: ErrorAction[] = [];
-  if (missing) {
+  if (missing && client.isAar) {
     // Offer the models the server has (and a download for a local Ollama).
     const ep = await currentEndpoint().catch(() => ({ url: "", model: "" }));
     const r = ep.url ? await invoke<EndpointCheck>("check_endpoint", { url: ep.url }).catch(() => null) : null;
@@ -1501,10 +1638,11 @@ function maybePhotoCard(el: HTMLDetailsElement, tc: ToolCallInfo) {
 
 function renderTool(el: HTMLDetailsElement, tc: ToolCallInfo) {
   learnFromTool(tc);
-  const { verb, detail, icon } = describeTool(tc);
+  const { verb, detail, icon } = describeTool(tc, !client.isAar);
   const status = tc.status === "completed" ? "completed" : tc.status === "failed" ? "failed" : "running";
   el.className = `tool ${status}`;
   const out = toolOutputText(tc);
+  if (busy) desktop.noticed(out);
   el.innerHTML = "";
   const summary = document.createElement("summary");
   summary.innerHTML = `<span>${icon}</span><span class="verb"></span><span class="detail"></span><span class="state"></span>`;
@@ -1558,7 +1696,16 @@ function askPermission(req: PermissionRequest): Promise<string | null> {
   // A conversation the user already left (its turn is being cancelled).
   if (req.sessionId !== sessionId || !busy) return Promise.resolve(null);
   const tc = req.toolCall;
-  const tool = (tc.title ?? "").trim();
+  // aar's title is the raw tool name; other agents show e.g. the command there,
+  // so the widget's own grants (keyed by tool name) are for aar only.
+  const tool = client.isAar ? (tc.title ?? "").trim() : "";
+  // A desktop tool while "Programme bedienen" is off: the tool would refuse
+  // anyway. Ask for the switch instead of for a click that cannot happen; a
+  // yes there lets the agent try again (and then this card comes as usual).
+  if (tool.startsWith("windows__") && desktop.available && !desktop.on) {
+    desktop.request("desktop", { wanted: true });
+    return Promise.resolve(req.options.find((o) => o.kind === "reject_once")?.optionId ?? null);
+  }
   // allow_once also for granted tools: aar forgets its own "always" after the answer.
   const allowOpt = req.options.find((o) => o.kind === "allow_once") ?? req.options.find((o) => o.kind === "allow_always");
   if (allowOpt && grants.allowed(req.sessionId, tool)) {
@@ -1567,7 +1714,7 @@ function askPermission(req: PermissionRequest): Promise<string | null> {
   }
   return new Promise((resolve) => {
     finishStreaming();
-    const { verb, detail, icon } = describeTool(tc);
+    const { verb, detail, icon } = describeTool(tc, !client.isAar);
 
     const card = document.createElement("div");
     card.className = "permission";
@@ -1588,12 +1735,25 @@ function askPermission(req: PermissionRequest): Promise<string | null> {
 
     const actions = card.querySelector(".actions")!;
     // aar's own "allow always" only lasts until the end of the answer; the
-    // widget offers its own scopes instead (see permissions.ts).
-    const order = ["allow_once", "reject_once"];
+    // widget offers its own scopes instead (see permissions.ts). Other agents
+    // keep their own "always" – not for what is risky here too (commands,
+    // deleting, moving).
+    const risky = isRisky(tool, tc.kind);
+    const order = client.isAar
+      ? ["allow_once", "reject_once"]
+      : risky || tc.kind === "execute"
+        ? ["allow_once", "reject_once", "reject_always"]
+        : ["allow_once", "allow_always", "reject_once", "reject_always"];
     const opts: PermissionOption[] = [...req.options]
       .filter((o) => order.includes(o.kind))
       .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
-    const risky = isRisky(tool, tc.kind);
+    // An agent that only offers an "always" for this: still a way to say yes.
+    if (allowOpt && !opts.some((o) => o.kind.startsWith("allow"))) opts.unshift(allowOpt);
+    // Two options of one kind (e.g. "always for this command" / "always for
+    // this folder") can only be told apart by the agent's own wording.
+    const label = (o: PermissionOption) =>
+      (opts.filter((x) => x.kind === o.kind).length > 1 ? o.name : "") || optionLabel(o.kind) || o.name;
+    const firstAllow = opts.find((o) => o.kind.startsWith("allow"));
 
     const finish = (optionId: string | null, label: string) => {
       if (!pendingPermissions.has(done)) return;
@@ -1610,8 +1770,8 @@ function askPermission(req: PermissionRequest): Promise<string | null> {
 
     for (const o of opts) {
       const b = document.createElement("button");
-      b.textContent = optionLabel(o.kind) ?? o.name;
-      b.className = o.kind === "allow_once" ? "primary" : o.kind.startsWith("reject") ? "danger" : "secondary";
+      b.textContent = label(o);
+      b.className = o === firstAllow ? "primary" : o.kind.startsWith("reject") ? "danger" : "secondary";
       b.addEventListener("click", () =>
         finish(o.optionId, o.kind.startsWith("allow") ? `✓ ${b.textContent}` : t("rejected")),
       );
@@ -2248,13 +2408,48 @@ function customProviderLabel(cp: CustomProvider): string {
   return `${cp.name || t("customNamePlaceholder")} · ${cp.kind}${model}${where}`;
 }
 
+/** Agents found on this PC (for the picker; refreshed when the settings open). */
+let foundAgents: FoundAgent[] = [];
+/** The look for agents runs: a choice missing in `foundAgents` is not "not found" yet. */
+let agentsSearching = false;
+
+async function fillAgentPicker(current: string) {
+  const sel = $<HTMLSelectElement>("set-agent");
+  // The choice is there at once (saving must never see an empty picker).
+  agentsSearching = true;
+  fillAgentSelect(sel, foundAgents, current, true);
+  showAgentChoice();
+  try {
+    foundAgents = await detectAgents(true);
+  } finally {
+    agentsSearching = false;
+  }
+  if (settingsView.hidden) return;
+  fillAgentSelect(sel, foundAgents, sel.value);
+  showAgentChoice();
+}
+
+/** Hint, privacy note and the aar-only connection fields for the chosen agent. */
+function showAgentChoice() {
+  const id = $<HTMLSelectElement>("set-agent").value;
+  const { hint, note } = describeAgent(id, foundAgents, agentsSearching);
+  setHint("agent-hint", hint);
+  $("agent-note").textContent = note;
+  $("agent-note").hidden = !note;
+  $("aar-connection").hidden = isForeignAgent(id);
+  $("btn-add-custom").hidden = isForeignAgent(id);
+  $("agent-custom").hidden = id !== "custom";
+}
+
 async function openSettings() {
   historyView.close();
   await setExpanded(true);
-  loadedSettings = await invoke<Settings>("get_settings");
+  loadedSettings = { agent: "", ...(await invoke<Settings>("get_settings")) };
   uiSettings = loadedSettings;
   renderGrantList($("grant-list"), grants, sessionId, (msg) => ($("settings-error").textContent = msg));
   field("set-command").value = loadedSettings.agentCommand;
+  field("set-custom-command").value = loadedSettings.customCommand ?? "";
+  field("set-custom-args").value = (loadedSettings.customArgs ?? []).join(" ");
   field("set-args").value = loadedSettings.agentArgs.join(" ");
   field("set-cwd").value = loadedSettings.workingDir;
   field("set-hotkey").value = loadedSettings.hotkey;
@@ -2268,6 +2463,8 @@ async function openSettings() {
   fillCustomKinds("gemini");
   field("set-desktop").checked = loadedSettings.desktopControl;
   field("set-autostart").checked = loadedSettings.autostart;
+  field("set-update-check").checked = loadedSettings.updateCheck !== false;
+  updates.open();
   fillLanguages(loadedSettings.language ?? "");
   setHint("test-result", "");
   $("settings-error").textContent = "";
@@ -2277,6 +2474,9 @@ async function openSettings() {
   void showDiagnosticPaths();
   void showVersion();
   await loadAarConfig(loadedSettings.provider);
+  // Extensions are aar's: hidden while another agent answers.
+  $("tab-extensions").hidden = isForeignAgent(loadedSettings.agent);
+  void fillAgentPicker(loadedSettings.agent ?? "");
   showTab("general");
   settingsView.hidden = false;
   app.classList.add("settings-open");
@@ -2320,7 +2520,9 @@ async function showVersion() {
   const opt = configOptions.find((o) => o.id === "model");
   const model = opt?.options?.find((o) => o.value === opt.currentValue)?.name ?? opt?.currentValue;
   const parts = [`Aar Desktop ${app}`];
-  if (client.agentVersion) parts.push(`aar ${client.agentVersion}`);
+  if (client.agentVersion) {
+    parts.push(`${client.isAar ? "aar" : client.agentTitle || client.agentName} ${client.agentVersion}`);
+  }
   if (typeof model === "string" && model) parts.push(t("modelLabel", { model }));
   $("version-info").textContent = parts.join(" · ");
   $("btn-copy-version").textContent = t("copy");
@@ -2532,6 +2734,21 @@ function applyAddonChanges() {
   void restartAgent();
 }
 
+/** Saving installs an agent's adapter (npm, maybe Node.js first): minutes on a
+ * slow line. Until it is done, leaving the settings stops it instead. */
+let adapterInstall: "running" | "cancelled" | null = null;
+
+/** The user leaves the settings (Cancel, Esc, the gear): a running adapter
+ * install is stopped first – its end then keeps the settings open, unsaved. */
+function dismissSettings() {
+  if (adapterInstall) {
+    adapterInstall = "cancelled";
+    void invoke("addons_cancel").catch(() => undefined);
+    return;
+  }
+  closeSettings();
+}
+
 function closeSettings() {
   photos.hide();
   settingsView.hidden = true;
@@ -2597,9 +2814,10 @@ const wizard = new SetupWizard({
     const current = await invoke<Settings>("get_settings");
     // A profile brings its own num_ctx; the plain provider gets a context size,
     // otherwise Ollama's small default would cut off the prompt.
+    // A language model set up here is for aar (back from another agent).
     const next: Settings = profile
-      ? { ...current, provider: profile.key, model: "", baseUrl: "", contextWindow: 0 }
-      : { ...current, provider: "ollama", model, baseUrl: "http://localhost:11434", contextWindow };
+      ? { ...current, agent: "", provider: profile.key, model: "", baseUrl: "", contextWindow: 0 }
+      : { ...current, agent: "", provider: "ollama", model, baseUrl: "http://localhost:11434", contextWindow };
     await invoke("save_settings", { settings: next });
     await stopAgent();
     await connect(true);
@@ -2623,6 +2841,7 @@ const wizard = new SetupWizard({
       });
       next = {
         ...current,
+        agent: "",
         provider: `${CUSTOM_PREFIX}${id}`,
         model: "",
         baseUrl: "",
@@ -2632,6 +2851,7 @@ const wizard = new SetupWizard({
     } else {
       next = {
         ...current,
+        agent: "",
         provider: cfg.kind,
         model: cfg.model,
         baseUrl: "",
@@ -2645,6 +2865,18 @@ const wizard = new SetupWizard({
     addSystem(t("setupDone", { model: cfg.name ? `${cfg.name} (${cfg.model})` : cfg.model }));
     mascot.set("happy", 3000);
   },
+  note: (text) => addSystem(text),
+  async doneAgent(agent: FoundAgent) {
+    const current = await invoke<Settings>("get_settings");
+    await invoke("save_settings", { settings: { ...current, agent: agent.id } });
+    uiSettings = { ...current, agent: agent.id };
+    await stopAgent();
+    await connect(true);
+    if (connected) {
+      addSystem(t("agentSwitched", { name: client.agentTitle || agent.name }));
+      mascot.set("happy", 3000);
+    }
+  },
 });
 
 async function openSetup() {
@@ -2657,6 +2889,41 @@ async function openSetup() {
 // Conversation list (🕘)
 // ---------------------------------------------------------------------------
 
+/** "Programme bedienen": the user's switch for the conversation on screen. */
+const desktop = new DesktopControl({
+  current: () => sessionId,
+  addCard(card) {
+    finishStreaming();
+    messages.appendChild(card);
+    void setExpanded(true);
+    scrollDown(true);
+  },
+  agentName: () => (client.isAar ? "" : client.agentTitle || client.agentName || agentId),
+  ask: (text) => askNext(text),
+  error: (text) => addError(text),
+});
+
+/** New versions: card after the start, switch + rollback in the settings. */
+const updates = new Updates({
+  addCard(card) {
+    // Not in the middle of an answer's text; the bubble stays as it is (a badge says there is news).
+    finishStreaming();
+    messages.appendChild(card);
+    scrollDown(true);
+    if (!expanded) badge.hidden = false;
+  },
+  async beforeInstall() {
+    quitting = true; // tray "quit" meanwhile: nothing more to do
+    await stopAgent().catch(() => undefined);
+  },
+  afterFailure() {
+    quitting = false;
+    void connect();
+  },
+  updateCheck: async () => (await invoke<Settings>("get_settings")).updateCheck !== false,
+  skipped: async () => (await invoke<Settings>("get_settings")).updateSkip ?? "",
+});
+
 const historyView = new HistoryView({
   show(on) {
     if (on) closeSettings();
@@ -2665,14 +2932,27 @@ const historyView = new HistoryView({
   },
   load: (id) => loadConversation(id),
   current: () => sessionId,
-  deletedCurrent: () => localStorage.removeItem(LAST_SESSION_KEY),
+  deletedCurrent: () => localStorage.removeItem(lastKey()),
+  list: () => (foreign() ? agentSessions() : null),
+  remove: (id) => (foreign() ? client.deleteSession(id) : null),
+  canDelete: () => !foreign() || !!client.caps.sessionCapabilities?.delete,
 });
+
+/** Conversations of another agent (ACP session/list) in the list's format. */
+async function agentSessions() {
+  if (!client.running) return [];
+  const cwd = await invoke<string>("agent_working_dir");
+  const list = await client.listSessions(cwd);
+  return list
+    .map((x) => ({ id: x.sessionId, title: x.title ?? "", modifiedMs: x.updatedAt ? Date.parse(x.updatedAt) || 0 : 0 }))
+    .sort((a, b) => b.modifiedMs - a.modifiedMs);
+}
 
 /** Continue a saved conversation: aar replays it via session/update. */
 async function loadConversation(id: string) {
   if (id === sessionId || id === opening) return;
   if (!client.running || !connected) {
-    localStorage.setItem(LAST_SESSION_KEY, id);
+    localStorage.setItem(lastKey(), id);
     return connect(true);
   }
   leaveSession();
@@ -2686,7 +2966,8 @@ async function loadConversation(id: string) {
   let failed: unknown = null;
   try {
     const cwd = await invoke<string>("agent_working_dir");
-    const info = await client.loadSession(id, cwd, await mcpServers());
+    const tools = await desktop.tools();
+    const info = await client.loadSession(id, cwd, tools.servers, await agentRules());
     if (gen !== turnGen) {
       // Another conversation was opened meanwhile (not this one again).
       if (info && opening !== id && sessionId !== id) client.closeSession(id);
@@ -2694,10 +2975,11 @@ async function loadConversation(id: string) {
     }
     if (!info) throw new Error(`unknown session ${id}`);
     sessionId = info.sessionId;
+    desktop.bind(sessionId, tools);
     configOptions = info.configOptions;
     flushEarly();
     finishStreaming();
-    localStorage.setItem(LAST_SESSION_KEY, sessionId);
+    localStorage.setItem(lastKey(), sessionId);
     mascot.set("idle");
     scrollDown(true);
   } catch (e) {
@@ -2755,9 +3037,19 @@ function renderSessionOptions() {
 async function saveSettings() {
   if (!loadedSettings) return;
   flushCustomDraft();
+  const agent = $<HTMLSelectElement>("set-agent").value;
+  const aarConnection = !isForeignAgent(agent);
   const cp = selectedCustom();
   const kind = selectedKind();
-  if (cp) {
+  const customCommand = field("set-custom-command").value.trim();
+  const customArgs = splitArgs(field("set-custom-args").value);
+  if (agent === "custom" && !customCommand) {
+    $("settings-error").textContent = t("customProgramRequired");
+    return;
+  }
+  if (!aarConnection) {
+    // The language model fields are hidden and not used by another agent.
+  } else if (cp) {
     const problem = !cp.name
       ? t("customNameRequired")
       : !cp.apiKey
@@ -2787,6 +3079,9 @@ async function saveSettings() {
   }
   const next: Settings = {
     ...loadedSettings,
+    agent,
+    customCommand,
+    customArgs,
     agentCommand: field("set-command").value.trim(),
     agentArgs: splitArgs(field("set-args").value),
     workingDir: field("set-cwd").value.trim(),
@@ -2797,10 +3092,28 @@ async function saveSettings() {
     configPath: field("set-config").value.trim(),
     desktopControl: field("set-desktop").checked,
     autostart: field("set-autostart").checked,
+    updateCheck: field("set-update-check").checked,
     language: $<HTMLSelectElement>("set-language").value,
     apiKeys: Object.fromEntries(Object.entries(apiKeys).filter(([, v]) => v)),
     customProviders,
   };
+  // Claude Code, Codex, pi: install the ACP adapter first (once).
+  const saveBtn = $<HTMLButtonElement>("btn-settings-save");
+  let adapterInstalled = false;
+  try {
+    saveBtn.disabled = true;
+    adapterInstall = "running";
+    adapterInstalled = await ensureAgentReady(agent, (line) => setHint("agent-hint", line));
+  } catch (e) {
+    // Stopped by the user (Cancel, Esc): nothing is saved, no error to explain.
+    $("settings-error").textContent = adapterInstall === "cancelled" ? "" : errText(e);
+    adapterInstall = null;
+    if (!settingsView.hidden) showAgentChoice();
+    return;
+  } finally {
+    adapterInstall = null;
+    saveBtn.disabled = false;
+  }
   try {
     await invoke("save_settings", { settings: next });
   } catch (e) {
@@ -2808,12 +3121,16 @@ async function saveSettings() {
     return;
   }
   uiSettings = next;
-  const keys: (keyof Settings)[] = ["agentCommand", "workingDir", "provider", "model", "baseUrl", "configPath", "desktopControl"];
+  const keys: (keyof Settings)[] = ["agent", "customCommand", "agentCommand", "workingDir", "provider", "model", "baseUrl", "configPath", "desktopControl"];
   const prevCustom = findCustomProvider(loadedSettings.customProviders, loadedSettings.provider);
   const nextCustom = findCustomProvider(next.customProviders, next.provider);
+  const args = (a: string[] | undefined) => (a ?? []).join("\u0000");
   const restart =
-    keys.some((k) => next[k] !== loadedSettings![k]) ||
-    next.agentArgs.join("\u0000") !== loadedSettings.agentArgs.join("\u0000") ||
+    // An adapter installed just now: the agent could not start before.
+    adapterInstalled ||
+    keys.some((k) => (next[k] ?? "") !== (loadedSettings![k] ?? "")) ||
+    args(next.agentArgs) !== args(loadedSettings.agentArgs) ||
+    args(next.customArgs) !== args(loadedSettings.customArgs) ||
     (isCloud(kind) && next.apiKeys?.[kind] !== loadedSettings.apiKeys?.[kind]) ||
     JSON.stringify(prevCustom ?? null) !== JSON.stringify(nextCustom ?? null);
   applyLanguage(next.language ?? "");
@@ -2841,6 +3158,8 @@ onLangChange(() => {
   updateComposer();
   renderContext();
   historyView.rerender();
+  desktop.refresh();
+  updates.applyStatic();
   if (document.getElementById("suggestions")) showSuggestions();
   if (!settingsView.hidden) {
     renderGrantList($("grant-list"), grants, sessionId, (msg) => ($("settings-error").textContent = msg));
@@ -2848,6 +3167,10 @@ onLangChange(() => {
     void showVersion();
     void showDiagnosticPaths();
     fillLanguages($<HTMLSelectElement>("set-language").value);
+    const agentSel = $<HTMLSelectElement>("set-agent");
+    fillAgentSelect(agentSel, foundAgents, agentSel.value, agentsSearching);
+    // Not over the progress line of a running adapter install.
+    if (!adapterInstall) showAgentChoice();
     if (aarConfig) void loadAarConfig(providerSelect.value);
     addons.rerender();
     photos.rerender();
@@ -2880,9 +3203,9 @@ $("btn-new").addEventListener("click", () => {
   void newChat();
 });
 $("btn-history").addEventListener("click", () => void historyView.toggle());
-$("btn-settings").addEventListener("click", () => (settingsView.hidden ? openSettings() : closeSettings()));
+$("btn-settings").addEventListener("click", () => (settingsView.hidden ? openSettings() : dismissSettings()));
 $("btn-close").addEventListener("click", () => void setExpanded(false));
-$("btn-settings-cancel").addEventListener("click", closeSettings);
+$("btn-settings-cancel").addEventListener("click", dismissSettings);
 $("btn-settings-save").addEventListener("click", () => void saveSettings());
 $("btn-settings-done").addEventListener("click", closeSettings);
 for (const b of document.querySelectorAll<HTMLElement>("#settings [data-tab]")) {
@@ -2929,6 +3252,7 @@ customKindSelect.addEventListener("change", () => {
 for (const id of ["set-custom-name", "set-apikey", "set-baseurl", "set-model"]) {
   field(id).addEventListener("input", () => flushCustomDraft());
 }
+$("set-agent").addEventListener("change", () => showAgentChoice());
 providerSelect.addEventListener("change", () => {
   flushCustomDraft();
   setHint("test-result", "");
@@ -2944,7 +3268,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     if (historyView.isOpen) historyView.close();
     else if (!setupView.hidden) wizard.close();
-    else if (!settingsView.hidden) closeSettings();
+    else if (!settingsView.hidden) dismissSettings();
     else void setExpanded(false);
   }
 });
@@ -2981,4 +3305,7 @@ void loadPlatform()
     updateComposer();
   })
   .catch(() => undefined)
-  .finally(() => void connect());
+  .finally(() => {
+    void connect();
+    updates.autoCheck();
+  });

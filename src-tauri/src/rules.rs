@@ -115,6 +115,23 @@ fn render_template(template: &str, folders: &Folders, lang: Lang) -> String {
         .replace("{home}", &path(&folders.home))
 }
 
+/// The desktop rules plus the user's own `rules.md`, as one text: other ACP
+/// agents get it as `systemPrompt` (append) in `session/new|load`.
+pub fn text(app: &AppHandle) -> String {
+    let mut text = render(&known_folders(), crate::i18n::lang());
+    if let Some(own) = app
+        .path()
+        .app_config_dir()
+        .ok()
+        .and_then(|d| std::fs::read_to_string(d.join("rules.md")).ok())
+        .filter(|s| !s.trim().is_empty())
+    {
+        text.push_str("\n\n");
+        text.push_str(own.trim_start_matches('\u{feff}'));
+    }
+    text
+}
+
 /// Write the rules for this start and return the environment for aar.
 pub fn agent_env(app: &AppHandle) -> Vec<(&'static str, String)> {
     let mut files: Vec<PathBuf> = vec![];

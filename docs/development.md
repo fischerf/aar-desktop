@@ -135,6 +135,33 @@ the installer; `build.bat --fast` skips the runtime, and other options such as `
 `build.sh`. It refuses to run while Aar Desktop or an Aar installer from `dist\` is running, because Windows
 locks those files and they would not be overwritten.
 
+### Updates and signing
+
+The widget updates itself from the GitHub releases (`src-tauri/src/updates.rs`, `src/updates.ts`,
+tauri-plugin-updater): at start it reads `releases/latest/download/latest.json` (setting `updateCheck`), the card
+offers the release, `update_download` checks the minisign signature against the public key in
+`tauri.conf.json`, `update_apply` ends aar, the photo indexer and helpers (`stop_children`) and runs the setup
+with `/UPDATE /P` (Windows) or replaces the AppImage. Only the installed app (`uninstall.exe` next to it) and the
+AppImage install; rpm, tar.gz and `dist\aar-desktop.exe` get the release page. *Install previous version* reads
+the releases list of the GitHub API and installs the newest older release that has a `latest.json` (any version
+allowed through `version_comparator`).
+
+- **Signing key:** `/root/.tauri/aar-desktop.key` in the VM (no password, mode 600; offline backup by the
+  owner). `build.sh` and `build-linux.sh` sign with it and copy `<package>.sig` next to the packages; without the
+  key they build with `src-tauri/unsigned.conf.json` (no update packages) and warn. Losing the key means
+  installed copies can never be updated again.
+- **Release:** both build scripts run `scripts/latest-json.py`, which writes `dist\latest.json` (version, first
+  paragraph of `dist\release-notes-<ver>.md`, signatures and download URLs of the setup, the AppImage and the
+  rpm). Attach **`latest.json` and the `.sig` files** to the GitHub release together with the packages – without
+  `latest.json` on the newest release, no installed copy sees it.
+- **Installer:** `windows/hooks.nsh` removes `$INSTDIR\python` before copying (updates copy over the old
+  version without uninstalling it, so packages dropped from the runtime would stay behind).
+- **Settings:** the first start of another version copies `settings.json` to `settings.json.<previous>.bak`
+  (`last-version` in the same folder, newest three kept).
+- **Test variables:** `AAR_DESKTOP_UPDATE_URL` (manifest), `AAR_DESKTOP_RELEASES_URL` (releases list),
+  `AAR_DESKTOP_NO_UPDATE=1` (no automatic check; debug builds never check by themselves). The signature check
+  stays in every case.
+
 ### Linux packages (preview)
 
 The Linux build runs natively in an **Ubuntu 22.04 (jammy) chroot** inside the same VM (`/srv/aarui-jammy`):
@@ -185,6 +212,12 @@ wsl -d Ubuntu-aarui -u root -- bash /mnt/b/Github_my/aar_ui/scripts/wsl/e2e.sh
 # (pip + npm, Edge), photo index via the host's Ollama, app start, and a "custom aar" (regular Python + aar wheel).
 # -Full adds Ollama, a model download and an end-to-end LLM test.
 powershell -ExecutionPolicy Bypass -File scripts\sandbox\run.ps1 [-Full] [-KeepOpen]
+
+# Update + rollback in the Sandbox: two signed test versions (0.1.90, 0.1.91; plain http allowed, never in
+# dist\) served inside the sandbox; installs the old one, clicks "Update now", then "Install previous version",
+# and checks settings, extensions, autostart, the settings backup and that the old runtime files are gone
+wsl -d Ubuntu-aarui -u root -- bash /mnt/b/Github_my/aar_ui/scripts/wsl/build-update-test.sh
+powershell -ExecutionPolicy Bypass -File scripts\sandbox\update-test.ps1 [-KeepOpen]
 
 # Drive the real widget in the Sandbox with UI Automation (LLM = the host's Ollama)
 powershell -ExecutionPolicy Bypass -File scripts\sandbox\desktop.ps1 -Mode widget -SkipPaint
@@ -311,6 +344,7 @@ wsl -d Ubuntu-aarui -u root -- bash /mnt/b/Github_my/aar_ui/scripts/wsl/showcase
 | `src/setup.ts` | Setup assistant and model catalog |
 | `src/permissions.ts` | Permission grants (this conversation / always), risky tools, the list in the settings |
 | `src/history.ts`, `src-tauri/src/sessions.rs` | Conversation list: read saved aar sessions, continue, delete |
+| `src/updates.ts`, `src-tauri/src/updates.rs` | Updates: check at start, card, install, rollback (signed GitHub releases) |
 | `src/tools.ts`, `src/markdown.ts` | Tool calls in plain language, safe Markdown renderer (escapes first) |
 | `src/mascot.ts`, `src/styles.css` | Mascot SVG and its moods, Fluent styling in light and dark |
 | `src/i18n.ts` | Languages de/en/zh |

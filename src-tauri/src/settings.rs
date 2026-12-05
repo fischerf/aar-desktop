@@ -7,6 +7,15 @@ use tauri::{AppHandle, Manager};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
+    /// Which agent the widget talks to: empty = aar (bundled or own), an id of
+    /// `agents::PRESETS` (Claude Code, Codex, …) or `custom` = `custom_command`
+    /// with `custom_args` as they are (no aar flags or environment).
+    pub agent: String,
+    /// The user's own ACP program for `agent = "custom"` – separate from
+    /// `agent_command`, which is always aar (also the Python behind it runs
+    /// the widget's helpers and tool servers).
+    pub custom_command: String,
+    pub custom_args: Vec<String>,
     /// Executable that speaks ACP over stdio. Empty = automatic (bundled
     /// runtime next to the app, else `aar` from PATH).
     pub agent_command: String,
@@ -56,6 +65,10 @@ pub struct Settings {
     /// answers aar's permission requests for them itself (raw tool names,
     /// e.g. `windows__click_element`).
     pub allowed_tools: Vec<String>,
+    /// Look for a new release when the widget starts (GitHub, see updates.rs).
+    pub update_check: bool,
+    /// Release the user chose to skip ("Diese Version überspringen").
+    pub update_skip: String,
     /// Bottom-right corner of the window (physical pixels), restored on start.
     /// The mascot sits in that corner, so the bubble grows up/left from it.
     pub anchor_right: Option<i32>,
@@ -68,6 +81,9 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            agent: String::new(),
+            custom_command: String::new(),
+            custom_args: vec![],
             // Empty = automatic: bundled runtime, else `aar` from PATH.
             agent_command: String::new(),
             agent_args: vec!["acp".into()],
@@ -88,6 +104,8 @@ impl Default for Settings {
             api_keys: Default::default(),
             custom_providers: vec![],
             allowed_tools: vec![],
+            update_check: true,
+            update_skip: String::new(),
             anchor_right: None,
             anchor_bottom: None,
             expanded_width: None,
@@ -265,6 +283,21 @@ impl Settings {
         })
     }
 
+    /// First start of another version (update, rollback): keep the settings the
+    /// previous one wrote as `settings.json.<version>.bak` before anything
+    /// rewrites them (newest three backups stay).
+    pub fn backup_on_version_change(app: &AppHandle, current: &str) {
+        if let Some(dir) = Self::path(app).and_then(|p| p.parent().map(PathBuf::from)) {
+            backup_settings(&dir, current);
+        }
+    }
+
+    /// Another ACP agent instead of aar (preset id or `custom`).
+    pub fn foreign_agent(&self) -> Option<&str> {
+        let a = self.agent.trim();
+        (!a.is_empty() && a != "aar").then_some(a)
+    }
+
     /// The active custom provider when `provider` is `custom:<id>`.
     pub fn selected_custom_provider(&self) -> Option<&CustomProvider> {
         let id = self.provider.trim().strip_prefix("custom:")?;
@@ -351,6 +384,49 @@ impl Settings {
     }
 }
 
+/// How many `settings.json.*.bak` files stay.
+const KEEP_BACKUPS: usize = 3;
+
+/// See `Settings::backup_on_version_change`. `last-version` in the same folder
+/// names the version that ran before; without it (versions before 0.1.7) the
+/// copy is called `settings.json.before-<current>.bak`.
+fn backup_settings(dir: &std::path::Path, current: &str) {
+    let marker = dir.join("last-version");
+    let last = std::fs::read_to_string(&marker).unwrap_or_default().trim().to_string();
+    if last == current {
+        return;
+    }
+    let settings = dir.join("settings.json");
+    if settings.is_file() {
+        let name = if last.is_empty() { format!("before-{current}") } else { last };
+        // Version strings only (no path parts from a hand-edited marker).
+        let name: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-')).collect();
+        if let Err(e) = std::fs::copy(&settings, dir.join(format!("settings.json.{name}.bak"))) {
+            eprintln!("settings: backup failed: {e}");
+        }
+        prune_backups(dir);
+    }
+    if dir.is_dir() {
+        let _ = std::fs::write(&marker, current);
+    }
+}
+
+fn prune_backups(dir: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut backups: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .flatten()
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.starts_with("settings.json.") && n.ends_with(".bak")
+        })
+        .map(|e| (e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), e.path()))
+        .collect();
+    backups.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, path) in backups.into_iter().skip(KEEP_BACKUPS) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 fn sessions_dir_from(configured: Option<PathBuf>, working_dir: &std::path::Path) -> PathBuf {
     let dir = configured
         .filter(|p| !p.as_os_str().is_empty())
@@ -412,6 +488,20 @@ mod tests {
     }
 
     #[test]
+    fn own_acp_program_is_kept_apart_from_aars() {
+        let s = Settings::parse(r#"{"agent":"custom","customCommand":"gemini","customArgs":["--acp"]}"#).expect("loads");
+        assert_eq!(s.foreign_agent(), Some("custom"));
+        assert_eq!(s.custom_command, "gemini");
+        assert_eq!(s.custom_args, ["--acp"]);
+        // aar's program (and with it the Python of the helpers) is untouched.
+        assert!(s.agent_command.is_empty());
+        assert_eq!(s.agent_args, ["acp"]);
+        assert_eq!(Settings::default().foreign_agent(), None);
+        let aar = Settings { agent: " aar ".into(), ..Settings::default() };
+        assert_eq!(aar.foreign_agent(), None);
+    }
+
+    #[test]
     fn api_key_only_for_provider_types() {
         let mut s = Settings::default();
         s.api_keys.insert("anthropic".into(), " sk-1 ".into());
@@ -460,6 +550,46 @@ mod tests {
         assert_eq!(s.api_keys.get("anthropic").map(String::as_str), Some("sk-1"));
         assert_eq!(s.allowed_tools, vec!["click".to_string()]);
         assert!(Settings::parse_lenient("{\"language\":").is_none());
+    }
+
+    #[test]
+    fn new_version_keeps_a_copy_of_the_old_settings() {
+        let dir = std::env::temp_dir().join(format!("aar-settings-backup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bak = |name: &str| dir.join(format!("settings.json.{name}.bak"));
+        std::fs::write(dir.join("settings.json"), "{\"language\":\"de\"}").unwrap();
+        // First start with the backup feature: the old version left no marker.
+        backup_settings(&dir, "0.1.7");
+        assert_eq!(std::fs::read_to_string(bak("before-0.1.7")).unwrap(), "{\"language\":\"de\"}");
+        assert_eq!(std::fs::read_to_string(dir.join("last-version")).unwrap(), "0.1.7");
+        // Same version again: nothing new.
+        backup_settings(&dir, "0.1.7");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
+        for v in ["0.1.8", "0.1.9", "0.1.10"] {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            backup_settings(&dir, v);
+        }
+        // Named after the version that wrote them; only the newest three stay.
+        assert!(!bak("before-0.1.7").exists());
+        assert!(bak("0.1.7").exists() && bak("0.1.8").exists() && bak("0.1.9").exists());
+        // A hand-edited marker cannot point the copy elsewhere.
+        std::fs::write(dir.join("last-version"), "../../x").unwrap();
+        backup_settings(&dir, "0.2.0");
+        assert!(bak("....x").exists());
+        // No settings yet (fresh install): only the marker.
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        backup_settings(&dir, "0.1.7");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_check_is_on_for_old_settings_files() {
+        let s: Settings = serde_json::from_str(r#"{"provider":"ollama"}"#).unwrap();
+        assert!(s.update_check);
+        assert!(s.update_skip.is_empty());
     }
 
     #[test]

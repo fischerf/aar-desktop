@@ -51,9 +51,10 @@ a cloud provider such as Anthropic, OpenAI or Google Gemini instead.
 
 - **Local-first:** with a local model (the default), your messages, files and photos never leave your PC.
   This makes GDPR-compliant use easy.
-- **No cloud, no account, no telemetry:** Aar Desktop collects no usage data and does not check for updates. It
-  only goes online by itself to download Ollama and the language model during setup, and to load the extension
-  list when you open *Extensions*.
+- **No cloud, no account, no telemetry:** Aar Desktop collects no usage data. It only goes online by itself to
+  download Ollama and the language model during setup, to load the extension list when you open *Extensions*,
+  and to ask GitHub whether there is a new version when it starts (GitHub sees your IP address; switch it off
+  under ⚙ → *General* → *Updates*). New versions are only installed when you confirm.
 - **You stay in control:** cloud providers, web pages and tool servers are only used when you set them up or ask
   for them. With a cloud provider, your messages and the content Aar reads for a task are sent to that provider.
 - **Made in the EU** and open source under the Apache License 2.0: you can read every line of what runs on
@@ -128,6 +129,12 @@ the command `aar-desktop` in the system settings instead (starting it again open
 - **Always asks first** – every change appears as a card with *Allow* or *Deny*; you can also allow an action
   for the conversation or permanently (never for commands or deleting) and revoke it any time under ⚙. You can
   also choose *Ask first*, *Work without asking* or *Read only* per conversation.
+- **You switch on operating programs** – clicking, typing and reading windows is off in every new conversation
+  until you switch it on with 🖱 in the header (one click switches it off again, at once). Your own browser with
+  your sign-ins stays blocked unless you allow it separately; for looking things up Aar uses a browser window of
+  its own. The Aar window itself is always off limits.
+- **Useful from the start** – the setup assistant offers to add web access, memory, time and document reading
+  right away.
 - **Earlier conversations** – continue or delete saved conversations from the list in the header.
 - **Photo search** – describes the photos in folders you choose, once and locally, so you can later find
   them by content ("photos with a dog", "pictures from the beach").
@@ -157,6 +164,12 @@ Aar Desktop is a friendly front end for aar on Windows. It talks to the agent th
 [Agent Client Protocol (ACP)](https://agentclientprotocol.com/) and gives it a Windows desktop tool server,
 so the agent can see and operate your programs. Learn more on the
 [aar website](https://fischerf.github.io/aar/).
+
+Because the connection is plain ACP, Aar Desktop can also talk to **other ACP agents** installed on the PC –
+Claude Code, OpenAI Codex, Gemini CLI, GitHub Copilot, pi, Hermes Agent, goose, OpenCode and others. Agents
+that are found appear in the setup wizard (*Other agent*) and under Settings → General → Agent; adapters such
+as Claude Code's are installed automatically. They still get the desktop tools, tool servers and photo search;
+sign-in, model and costs are managed in the agent itself.
 
 ## Disclaimer
 

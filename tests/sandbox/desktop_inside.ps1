@@ -7,6 +7,8 @@ function Log($m) { Add-Content -Path "$out\log.txt" -Value "$(Get-Date -Format H
 $params = Get-Content "$in\params.json" -Raw | ConvertFrom-Json
 Log "desktop test start (mode=$($params.mode))"
 . "$in\webview_fix.ps1"
+# No update card in the middle of the tests (the widget started from here inherits it).
+$env:AAR_DESKTOP_NO_UPDATE = "1"
 
 # 1. Aar (bundled runtime + windows MCP server) -------------------------------
 $setup = Get-ChildItem "$in\Aar_*_x64-setup.exe" | Select-Object -First 1
@@ -81,9 +83,14 @@ if ($params.mode -eq "tasks") {
   # session_dir with "/" like `aar init` writes it (Explorer must still open the folder).
   @{ provider = "qwen38"; session_dir = ".agent/sessions"; providers = @{ qwen38 = @{ name = "ollama"; model = $params.model; base_url = $url; extra = $llmExtra } } } |
     ConvertTo-Json -Depth 5 | Set-Content "$env:USERPROFILE\.aar\config.json" -Encoding ASCII
+  # First the desktop server's gate on its own (no LLM): off, on, browser, off again.
+  & $py "$in\gate_probe.py" $out *> "$out\gate_probe.log"
+  Log "gate probe exit=$LASTEXITCODE"
   & $py "$in\widget_driver.py" $out $exe.FullName $params.tasks *> "$out\widget_driver.log"
 } elseif ($params.mode -eq "edge-probe") {
   & $py "$in\edge_probe.py" $out *> "$out\edge_probe.log"
+} elseif ($params.mode -eq "launch-probe") {
+  & $py "$in\launch_probe.py" $out *> "$out\launch_probe.log"
 } else {
   & $py "$in\paint_probe.py" $params.mode $out *> "$out\paint_probe.log"
 }

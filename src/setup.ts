@@ -4,6 +4,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { locale, strings } from "./i18n";
+import { agentText, detectAgents, ensureAgentReady, type FoundAgent } from "./agents";
+import { installStarterTools, starterTools, type StarterTool } from "./addons";
 
 const t = strings({
   de: {
@@ -28,6 +30,11 @@ const t = strings({
     alreadyPresent: "bereits vorhanden",
     willDownload: "{size} werden heruntergeladen",
     apply: "Übernehmen",
+    toolsTitle: "Was Aar zusätzlich können soll",
+    toolsIntro: "Das richte ich gleich mit ein. Ändern kannst du es später unter ⚙ → Werkzeuge.",
+    toolsPresent: "schon eingerichtet",
+    toolsInstalling: "Richte „{name}“ ein …",
+    toolsFailed: "Nicht eingerichtet: {names}. Du kannst es unter ⚙ → Werkzeuge noch einmal versuchen.",
     setUp: "Einrichten",
     cancel: "Abbrechen",
     starting: "Starte …",
@@ -80,6 +87,11 @@ const t = strings({
     alreadyPresent: "already downloaded",
     willDownload: "{size} will be downloaded",
     apply: "Use it",
+    toolsTitle: "What else Aar should be able to do",
+    toolsIntro: "I'll set this up along the way. You can change it later under ⚙ → Tools.",
+    toolsPresent: "already set up",
+    toolsInstalling: "Setting up “{name}” …",
+    toolsFailed: "Not set up: {names}. You can try again under ⚙ → Tools.",
     setUp: "Set up",
     cancel: "Cancel",
     starting: "Starting …",
@@ -132,6 +144,11 @@ const t = strings({
     alreadyPresent: "已下载",
     willDownload: "将下载 {size}",
     apply: "使用",
+    toolsTitle: "Aar 还应该会什么",
+    toolsIntro: "我会顺便一起设置。之后可以在 ⚙ → 工具 中更改。",
+    toolsPresent: "已设置",
+    toolsInstalling: "正在设置“{name}”…",
+    toolsFailed: "未能设置：{names}。可以在 ⚙ → 工具 中重试。",
     setUp: "开始设置",
     cancel: "取消",
     starting: "正在启动 …",
@@ -356,9 +373,13 @@ export interface SetupHost {
   done(model: string, contextWindow: number): Promise<void>;
   /** Called after configuring a cloud or custom provider in the wizard. */
   doneCloud(config: CloudSetupResult): Promise<void>;
+  /** Called after choosing another ACP agent (adapter already installed). */
+  doneAgent(agent: FoundAgent): Promise<void>;
+  /** Something to tell the user in the conversation after the setup. */
+  note(text: string): void;
 }
 
-type SetupMode = "local" | "cloud";
+type SetupMode = "local" | "cloud" | "agent";
 type StepState = "pending" | "current" | "active" | "done" | "error" | "skip";
 
 const CLOUD_SETUP_KINDS = ["gemini", "anthropic", "openai", "generic"] as const;
@@ -384,6 +405,11 @@ export class SetupWizard {
   private running = false;
   private activeStep = "";
   private mode: SetupMode = "local";
+  private agents: FoundAgent[] = [];
+  private tools: StarterTool[] = [];
+  /** The starter tools are being installed (pip/npm in the add-on helper). */
+  private installingTools = false;
+  private toolsAborted = false;
 
   constructor(private host: SetupHost) {
     void listen<Progress>("setup://progress", (e) => this.onProgress(e.payload));
@@ -445,10 +471,15 @@ export class SetupWizard {
     }
     $("setup-local").hidden = mode !== "local";
     $("setup-cloud").hidden = mode !== "cloud";
-    $("setup-intro").textContent = mode === "cloud" ? t("introCloud") : t("introLocal");
+    $("setup-agent").hidden = mode !== "agent";
+    $("setup-intro").textContent =
+      mode === "cloud" ? t("introCloud") : mode === "agent" ? agentText("setupIntro") : t("introLocal");
     $("setup-error").textContent = "";
     const startBtn = $<HTMLButtonElement>("btn-setup-start");
-    if (mode === "cloud") {
+    if (mode === "agent") {
+      startBtn.disabled = !this.chosenAgent();
+      startBtn.textContent = t("apply");
+    } else if (mode === "cloud") {
       startBtn.disabled = false;
       startBtn.textContent = t("apply");
     } else {
@@ -489,9 +520,146 @@ export class SetupWizard {
     }
   }
 
+  /** Agents found on this PC as a radio list (the tab only shows when there are any). */
+  private async showAgents() {
+    this.agents = await detectAgents(true);
+    $("setup-tab-agent").hidden = !this.agents.length;
+    const list = $("setup-agent-list");
+    list.innerHTML = "";
+    $("setup-agent-progress").textContent = "";
+    if (!this.agents.length) {
+      list.textContent = agentText("setupNone");
+      return;
+    }
+    for (const [i, a] of this.agents.entries()) {
+      const label = document.createElement("label");
+      label.className = "check agent-choice";
+      const radio = document.createElement("input");
+      radio.type = "radio";
+      radio.name = "setup-agent";
+      radio.value = a.id;
+      radio.checked = i === 0;
+      radio.addEventListener("change", () => this.describeAgent());
+      const text = document.createElement("span");
+      const name = document.createElement("b");
+      name.textContent = a.name;
+      const where = document.createElement("small");
+      where.textContent = ` ${a.program}`;
+      text.append(name, where);
+      label.append(radio, text);
+      list.appendChild(label);
+    }
+    this.describeAgent();
+  }
+
+  private chosenAgent(): FoundAgent | undefined {
+    const id = document.querySelector<HTMLInputElement>('#setup-agent-list input[name="setup-agent"]:checked')?.value;
+    return this.agents.find((a) => a.id === id);
+  }
+
+  private describeAgent() {
+    const a = this.chosenAgent();
+    $("setup-agent-note").textContent = a ? agentText("note", { name: a.name }) : "";
+    $("setup-agent-progress").textContent = a?.needsAdapter ? agentText("needsSetup") : "";
+    if (this.mode === "agent") $<HTMLButtonElement>("btn-setup-start").disabled = !a;
+  }
+
+  private async runAgent() {
+    const a = this.chosenAgent();
+    if (!a) return;
+    this.running = true;
+    const startBtn = $<HTMLButtonElement>("btn-setup-start");
+    const progress = $("setup-agent-progress");
+    startBtn.disabled = true;
+    $("setup-error").textContent = "";
+    try {
+      if (a.needsAdapter) progress.textContent = agentText("installing", { name: a.name });
+      await ensureAgentReady(a.id, (line) => (progress.textContent = line));
+      progress.textContent = "";
+      const failedTools = await this.installTools();
+      await this.host.doneAgent(a);
+      this.close(true);
+      this.reportTools(failedTools);
+    } catch (e) {
+      const msg = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
+      progress.textContent = "";
+      $("setup-error").textContent = t("failed", { msg });
+      startBtn.textContent = t("retry");
+    } finally {
+      this.running = false;
+      startBtn.disabled = false;
+    }
+  }
+
+  /** The starter tools as check boxes: ticked unless already set up or not possible here. */
+  private async showTools() {
+    const box = $("setup-tools");
+    $("setup-tools-title").textContent = t("toolsTitle");
+    $("setup-tools-intro").textContent = t("toolsIntro");
+    $("setup-tools-progress").textContent = "";
+    this.tools = await starterTools().catch(() => []);
+    const list = $("setup-tools-list");
+    list.innerHTML = "";
+    box.hidden = !this.tools.length;
+    for (const tool of this.tools) {
+      const label = document.createElement("label");
+      label.className = "tool-choice";
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.value = tool.id;
+      check.checked = !tool.missing;
+      check.disabled = tool.present || !!tool.missing;
+      label.classList.toggle("off", check.disabled);
+      const text = document.createElement("span");
+      const name = document.createElement("b");
+      name.textContent = tool.present ? `${tool.title} (${t("toolsPresent")})` : tool.title;
+      const desc = document.createElement("small");
+      desc.textContent = [tool.desc, tool.missing || tool.note].filter(Boolean).join(" ");
+      text.append(name, desc);
+      label.append(check, text);
+      list.appendChild(label);
+    }
+  }
+
+  /** Install the ticked starter tools. A tool that fails does not fail the
+   * setup: the user gets a note in the conversation and can retry in the settings. */
+  private async installTools(): Promise<string[]> {
+    const ids = [...document.querySelectorAll<HTMLInputElement>("#setup-tools-list input:checked:not(:disabled)")].map(
+      (c) => c.value,
+    );
+    if (!ids.length) return [];
+    const progress = $("setup-tools-progress");
+    const boxes = document.querySelectorAll<HTMLInputElement>("#setup-tools-list input");
+    this.installingTools = true;
+    this.toolsAborted = false;
+    $("btn-setup-cancel").textContent = t("cancel");
+    for (const b of boxes) b.disabled = true;
+    try {
+      return await installStarterTools(
+        ids,
+        (name, line) => (progress.textContent = line || t("toolsInstalling", { name })),
+        () => this.toolsAborted,
+      );
+    } catch (e) {
+      console.warn("starter tools", e);
+      return this.tools.filter((x) => ids.includes(x.id)).map((x) => x.title);
+    } finally {
+      this.installingTools = false;
+      progress.textContent = "";
+      $("btn-setup-cancel").textContent = t("later");
+    }
+  }
+
+  /** Tell the user which starter tools are missing (after the setup closed). */
+  private reportTools(failed: string[]) {
+    if (failed.length) this.host.note(t("toolsFailed", { names: failed.join(", ") }));
+  }
+
   async open() {
     this.host.show(true);
     $("setup-error").textContent = "";
+    void this.showAgents();
+    void this.showTools();
     this.fillCloudKinds("gemini");
     $<HTMLInputElement>("setup-cloud-name").value = "";
     $<HTMLInputElement>("setup-cloud-apikey").value = "";
@@ -578,6 +746,10 @@ export class SetupWizard {
       await this.runCloud();
       return;
     }
+    if (this.mode === "agent") {
+      await this.runAgent();
+      return;
+    }
     if (!this.ollama) return;
     this.running = true;
     const model = $<HTMLSelectElement>("setup-model").value;
@@ -600,8 +772,10 @@ export class SetupWizard {
         this.setStep("step-pull", "done", t("done"));
         this.progress(null);
       }
+      const failedTools = await this.installTools();
       await this.host.done(model, contextFor(this.info));
       this.close(true);
+      this.reportTools(failedTools);
     } catch (e) {
       const msg = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
       if (this.activeStep) this.setStep(this.activeStep, "error", null);
@@ -638,8 +812,10 @@ export class SetupWizard {
     const startBtn = $<HTMLButtonElement>("btn-setup-start");
     startBtn.disabled = true;
     try {
+      const failedTools = await this.installTools();
       await this.host.doneCloud({ name, kind, model, baseUrl, apiKey });
       this.close(true);
+      this.reportTools(failedTools);
     } catch (e) {
       const msg = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
       $("setup-error").textContent = t("failed", { msg });
@@ -651,7 +827,10 @@ export class SetupWizard {
 
   close(force = false) {
     if (this.running && !force) {
-      void invoke("setup_cancel");
+      // npm/pip (agent adapter, starter tools) run as add-on helpers, Ollama in
+      // the setup module. Stopping the tools only skips them: the rest is done.
+      if (this.installingTools) this.toolsAborted = true;
+      void invoke(this.installingTools || this.mode === "agent" ? "addons_cancel" : "setup_cancel");
       return;
     }
     this.host.show(false);

@@ -12,6 +12,8 @@ function Result($name, $ok, $detail = "") {
   Log ("{0} {1} {2}" -f ($(if ($ok) { "PASS" } else { "FAIL" })), $name, $detail)
 }
 . "$in\webview_fix.ps1"
+# No update card in the middle of the tests (the widget started from here inherits it).
+$env:AAR_DESKTOP_NO_UPDATE = "1"
 
 Add-Type -AssemblyName System.Drawing
 Add-Type @"

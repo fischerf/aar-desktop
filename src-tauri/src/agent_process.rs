@@ -249,19 +249,28 @@ pub fn user_mcp_servers(py_rt: Option<&crate::helpers::PyRuntime>, dirs: &McpDir
 
 /// MCP servers shipped with the bundled runtime (currently: Windows desktop
 /// automation in `python/aar-tools/windows_mcp`).
-pub fn bundled_mcp_servers(resource_dir: &Path) -> Vec<McpServer> {
+///
+/// `offer`: while the user has not switched desktop control on, the agent gets
+/// `windows_mcp.offer` instead – one tool to ask for it rather than 14 tool
+/// descriptions (~4000 tokens) in every request. Runtimes without it get the
+/// full server as before.
+pub fn bundled_mcp_servers(resource_dir: &Path, offer: bool) -> Vec<McpServer> {
     let Some(py) = bundled_python(resource_dir) else { return vec![] };
-    let server = resource_dir.join("python").join("aar-tools").join("windows_mcp").join("server.py");
-    if !cfg!(windows) || !server.is_file() {
+    let dir = resource_dir.join("python").join("aar-tools").join("windows_mcp");
+    if !cfg!(windows) || !dir.join("server.py").is_file() {
         return vec![];
     }
+    let module = if offer && dir.join("offer.py").is_file() { OFFER_MODULE } else { "windows_mcp.server" };
     vec![McpServer {
         name: "windows".into(),
         command: py.to_string_lossy().into_owned(),
-        args: vec!["-m".into(), "windows_mcp.server".into()],
+        args: vec!["-m".into(), module.into()],
         env: python_env(),
     }]
 }
+
+/// Module of the desktop server's stand-in while desktop control is off.
+pub const OFFER_MODULE: &str = "windows_mcp.offer";
 
 /// `site-packages` of a `pip install --prefix <dir>` tree: `Lib\site-packages`
 /// on Windows, `lib/python3.X/site-packages` elsewhere (all versions found, so
@@ -357,6 +366,31 @@ pub fn resolve_program(command: &str) -> Result<PathBuf, String> {
     ))
 }
 
+/// Program + arguments of another ACP agent: a preset (`agents.rs`) or the
+/// user's own program (`custom`, taken as it is).
+fn foreign_launch(app: &AppHandle, settings: &Settings, id: &str) -> Result<(PathBuf, Vec<String>), String> {
+    if id != "custom" {
+        return crate::agents::launch(app, id);
+    }
+    let command = settings.custom_command.trim();
+    if command.is_empty() {
+        return Err(crate::i18n::tr(
+            "Bitte unter ⚙ → Allgemein → Agent das Programm eintragen.",
+            "Please enter the program under ⚙ → General → Agent.",
+            "请在 ⚙ → 常规 → 代理 中填写程序。",
+        )
+        .to_string());
+    }
+    let program = resolve_program(command).map_err(|_| {
+        trf!(
+            "Agent-Programm '{command}' wurde nicht gefunden.",
+            "Agent program '{command}' was not found.",
+            "找不到代理程序“{command}”。"
+        )
+    })?;
+    Ok((program, settings.custom_args.clone()))
+}
+
 impl AgentProcess {
     /// Start (or restart) the agent. Returns the new generation id.
     pub fn start(&self, app: &AppHandle, settings: &Settings) -> Result<u64, String> {
@@ -366,24 +400,59 @@ impl AgentProcess {
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let cwd = settings.resolved_working_dir(app);
 
-        let (program, prefix) = resolve_agent(app, &settings.agent_command)?;
+        let (mut cmd, program, shown_args) = match settings.foreign_agent() {
+            Some(id) => {
+                let (program, args) = foreign_launch(app, settings, id)?;
+                let mut cmd = crate::platform::command(&program);
+                cmd.args(&args)
+                    .env("AAR_LAUNCHED_BY", "aar-ui")
+                    // npm adapters fetch over HTTPS (company proxies with their own CA).
+                    .env("NODE_USE_SYSTEM_CA", "1");
+                (cmd, program, args)
+            }
+            None => {
+                let (program, prefix) = resolve_agent(app, &settings.agent_command)?;
+                let cmd = Self::aar_command(app, settings, &program, &prefix);
+                let shown = prefix.iter().chain(settings.effective_args().iter()).cloned().collect();
+                (cmd, program, shown)
+            }
+        };
+        cmd.current_dir(&cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        if let Some(path) = log_path(app) {
+            self.log.open(&path);
+        }
+        self.log.line(&format!(
+            "=== Aar Desktop {}: Agent starten: {} {} (Ordner {})",
+            app.package_info().version,
+            program.display(),
+            shown_args.join(" "),
+            cwd.display()
+        ));
+        self.spawn(app, cmd, &program, generation)
+    }
+
+    /// aar with the widget's flags and environment (provider, rules, extensions).
+    fn aar_command(app: &AppHandle, settings: &Settings, program: &Path, prefix: &[String]) -> std::process::Command {
         let bundled = prefix.first().map(String::as_str) == Some("-m");
-        let mut cmd = crate::platform::command(&program);
-        cmd.args(&prefix).args(settings.effective_args());
+        let mut cmd = crate::platform::command(program);
+        cmd.args(prefix).args(settings.effective_args());
         // Bundled runtime: never pick up packages from the user's own Python. An own
         // aar may live in the user site (`pip install --user`) and needs it.
         if bundled {
             cmd.env("PYTHONNOUSERSITE", "1");
         }
-        cmd.current_dir(&cwd)
-            .env("PYTHONUTF8", "1")
+        cmd.env("PYTHONUTF8", "1")
             .env("PYTHONIOENCODING", "utf-8")
             .env("AAR_LAUNCHED_BY", "aar-ui")
             // Extensions switched off in the settings (aar >= disabled_extensions).
-            .env("AAR_DISABLED_EXTENSIONS", settings.disabled_extensions.join(","))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .env("AAR_DISABLED_EXTENSIONS", settings.disabled_extensions.join(","));
 
         // Cloud provider chosen in the settings: its API key (aar reads it from the environment).
         let profiles: Vec<String> = crate::llm_config::read_aar_config(&settings.aar_config_file(app))
@@ -414,23 +483,10 @@ impl AgentProcess {
             }
             cmd.env(crate::addons::EXT_DIR_ENV, dir);
         }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
+        cmd
+    }
 
-        if let Some(path) = log_path(app) {
-            self.log.open(&path);
-        }
-        self.log.line(&format!(
-            "=== Aar Desktop {}: Agent starten: {} {} (Ordner {})",
-            app.package_info().version,
-            program.display(),
-            prefix.iter().chain(settings.effective_args().iter()).cloned().collect::<Vec<_>>().join(" "),
-            cwd.display()
-        ));
+    fn spawn(&self, app: &AppHandle, mut cmd: std::process::Command, program: &Path, generation: u64) -> Result<u64, String> {
         let mut child = cmd.spawn().map_err(|e| {
             let msg = trf!(
                 "Konnte '{}' nicht starten: {e}",
@@ -536,7 +592,8 @@ impl AgentProcess {
             thread::sleep(std::time::Duration::from_millis(50));
         }
         if let Ok(mut c) = child.lock() {
-            let _ = c.kill();
+            // With its children: an agent behind a `.cmd` shim or a launcher.
+            crate::platform::kill_tree(&mut c);
         };
     }
 

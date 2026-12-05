@@ -21,11 +21,19 @@
           <span class="status" id="status-text" data-tauri-drag-region></span>
           <span class="spacer" data-tauri-drag-region></span>
           <span class="ctx" id="ctx-meter" role="meter" aria-valuemin="0" hidden><span class="ctx-bar"><span id="ctx-fill"></span></span><span id="ctx-text"></span></span>
+          <button class="icon-btn" id="btn-desktop" aria-pressed="false" hidden>🖱</button>
           <button class="icon-btn" id="btn-new" data-i18n-tip="newChat" data-i18n-aria="newChat">＋</button>
           <button class="icon-btn" id="btn-history" data-i18n-tip="tipHistory" data-i18n-aria="tipHistory">☰</button>
           <button class="icon-btn" id="btn-settings" data-i18n-tip="settings" data-i18n-aria="settings">⚙</button>
           <button class="icon-btn" id="btn-close" data-i18n-tip="tipCollapse" data-i18n-aria="collapse">✕</button>
         </header>
+
+        <div id="desktop-bar" role="status" hidden>
+          <span class="icon" aria-hidden="true">🖱</span>
+          <span id="desktop-bar-text"></span>
+          <button type="button" class="link" id="btn-desktop-browser"></button>
+          <button type="button" class="link" id="btn-desktop-off"></button>
+        </div>
 
         <main id="messages" aria-live="polite"></main>
 
@@ -60,6 +68,22 @@
               <select id="set-language"></select>
             </label>
 
+            <h3 data-i18n="agentHead"></h3>
+            <label><span data-i18n="agentLabel"></span>
+              <select id="set-agent"></select>
+            </label>
+            <p class="hint" id="agent-hint"></p>
+            <div id="agent-custom" hidden>
+              <label><span data-i18n="customProgram"></span>
+                <input id="set-custom-command" spellcheck="false" data-i18n-placeholder="customProgramExample" />
+              </label>
+              <label><span data-i18n="arguments"></span> <small data-i18n="customArgsHint"></small>
+                <input id="set-custom-args" spellcheck="false" />
+              </label>
+            </div>
+            <p class="notice warn" id="agent-note" hidden></p>
+
+            <div id="aar-connection">
             <h3 data-i18n="connectionHead"></h3>
             <label><span data-i18n="profile"></span>
               <select id="set-provider"></select>
@@ -91,6 +115,7 @@
               <datalist id="model-list"></datalist>
             </label>
             <p class="hint" id="config-hint"></p>
+            </div>
             <p class="btn-row">
               <button id="btn-add-custom" class="secondary" type="button" data-i18n="addCustomProvider"></button>
               <button id="btn-open-setup" class="secondary" type="button" data-i18n="openSetup" data-i18n-tip="tipSetup" data-tip-pos="right"></button>
@@ -115,11 +140,24 @@
               </label>
               <p class="hint linux-only" data-i18n="hotkeyLinuxHint"></p>
             </details>
+            <!-- Texts from updates.ts (own strings, no data-i18n). -->
+            <h3 id="update-head"></h3>
+            <label class="check">
+              <input type="checkbox" id="set-update-check" />
+              <span id="update-check-label"></span>
+            </label>
+            <p class="hint" id="update-check-hint"></p>
+            <p class="btn-row">
+              <button id="btn-update-now" class="secondary" type="button"></button>
+            </p>
+            <div id="update-box" class="update-box" hidden></div>
             <h3 data-i18n="troubleshooting"></h3>
             <p class="diag">
               <button id="btn-open-sessions" class="link" type="button" data-i18n="showSessions" data-i18n-tip="tipSessions" data-tip-pos="right"></button>
               <button id="btn-open-log" class="link" type="button" data-i18n="showLog" data-i18n-tip="tipLog" data-tip-pos="right"></button>
+              <button id="btn-rollback" class="link" type="button" data-tip-pos="right"></button>
             </p>
+            <div id="rollback-box" class="update-box" hidden></div>
             <p class="hint" id="diag-paths"></p>
             <p class="hint bad" id="diag-error"></p>
             <p class="version">
@@ -201,6 +239,7 @@
           <nav class="tabs setup-tabs" role="tablist">
             <button type="button" role="tab" id="setup-tab-local" data-setup-mode="local" class="active" aria-selected="true" data-i18n="setupTabLocal"></button>
             <button type="button" role="tab" id="setup-tab-cloud" data-setup-mode="cloud" aria-selected="false" data-i18n="setupTabCloud"></button>
+            <button type="button" role="tab" id="setup-tab-agent" data-setup-mode="agent" aria-selected="false" data-i18n="setupTabAgent" hidden></button>
           </nav>
           <div id="setup-local">
             <ol class="steps">
@@ -237,6 +276,17 @@
             </label>
             <p class="notice warn" id="setup-cloud-note"></p>
           </div>
+          <div id="setup-agent" hidden>
+            <div id="setup-agent-list" class="agent-list" role="radiogroup"></div>
+            <p class="hint" id="setup-agent-progress"></p>
+            <p class="notice warn" id="setup-agent-note"></p>
+          </div>
+          <details id="setup-tools" open hidden>
+            <summary id="setup-tools-title"></summary>
+            <p class="hint" id="setup-tools-intro"></p>
+            <div id="setup-tools-list"></div>
+            <p class="hint" id="setup-tools-progress"></p>
+          </details>
           <p class="settings-error" id="setup-error"></p>
           <div class="settings-actions">
             <button id="btn-setup-cancel" class="secondary" data-i18n="later"></button>

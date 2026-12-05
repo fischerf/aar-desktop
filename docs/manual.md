@@ -90,6 +90,31 @@ Aar starts automatically when you sign in. You can turn this off under ⚙ → *
 *Start automatically when signing in*. On Windows the uninstaller removes the autostart entry; on Linux it is
 `~/.config/autostart/aar-desktop.desktop` (removed by `uninstall.sh` of the tar.gz).
 
+### Updates
+
+When Aar starts, it asks GitHub whether there is a new version (a few seconds after the start, so it does not
+slow anything down). If there is one, a card appears in the chat – the bubble stays closed, the eagle only shows
+a dot:
+
+- **Update now** downloads the new version, checks its signature, ends Aar (a running answer is stopped and
+  saved first), installs the new version and starts it again. Settings, conversations, extensions, tool servers
+  and the photo index are kept.
+- **What's new?** opens the release notes, **Later** asks again at the next start, **Skip this version** stops
+  offering this version.
+
+You can switch the check off under ⚙ → *General* → *Updates* → *Look for new versions at start* and look by
+hand with **Check now**. GitHub sees your IP address when Aar asks; nothing else is sent.
+
+**Going back:** if something no longer works after an update, ⚙ → *General* → *Troubleshooting* → *Install
+previous version …* installs the release before the current one (it asks first). Your settings stay as they are;
+in addition, Aar keeps a copy of the settings of the last three versions (`settings.json.<version>.bak`, see
+[section 10](#10-where-aar-keeps-its-data)). Versions before 0.1.7 cannot be installed this way – take them from
+the [release page](https://github.com/fischerf/aar-desktop/releases).
+
+Every update is signed; Aar refuses packages whose signature does not match. Only the installed Windows app and
+the Linux **AppImage** update themselves. With the **rpm** or the **tar.gz** the card links to the release page
+instead – update those with your package manager or by unpacking the new archive.
+
 ### Uninstalling
 
 Open *Settings → Apps → Installed apps* in Windows, find **Aar** and choose *Uninstall*. Data that Aar
@@ -369,7 +394,8 @@ Open the settings with ⚙ in the header of the chat bubble.
 | Language | Display language: automatic (system language), English, German or Simplified Chinese |
 | Language model connection | Profile / provider, named custom providers (*+ Custom provider*), API key, server address, model, *Test*, *Setup assistant …* |
 | Advanced | aar configuration file, agent program, arguments, working folder, keyboard shortcut |
-| Troubleshooting | *Show conversation history*, *Show log*, copy version details, *Quit Aar* |
+| Updates | *Look for new versions at start*, *Check now* ([Updates](#updates)) |
+| Troubleshooting | *Show conversation history*, *Show log*, *Install previous version …*, copy version details, *Quit Aar* |
 
 **Extensions** – install, switch on/off and remove extensions ([section 6](#6-extensions)).
 
@@ -396,7 +422,9 @@ The settings are saved in `%APPDATA%\de.aar.ui\settings.json`.
 | Portable Node.js | `%LOCALAPPDATA%\de.aar.ui\node` |
 | Photo index and thumbnails | `%LOCALAPPDATA%\de.aar.ui\photos` |
 
-Everything Aar downloads after installation lives outside the program folder, so updates keep it.
+Everything Aar downloads after installation lives outside the program folder, so updates keep it. When a new
+version starts for the first time, it keeps a copy of your settings as `settings.json.<previous version>.bak`
+next to `settings.json` (the newest three stay).
 
 On **Linux** the same files are in `~/.config/de.aar.ui` (settings, your `rules.md`) and
 `~/.local/share/de.aar.ui` (log, extensions, tool servers, Node.js, photo index); Ollama goes to `~/.local`.
@@ -411,7 +439,9 @@ made locally.
 
 By default Aar Desktop uses the aar that comes with it. If you develop aar yourself or want a specific version,
 enter your own program under ⚙ → *General* → *Advanced* → *Agent program*, for example
-`C:\Python312\Scripts\aar.exe`. Leave the field empty to use the bundled aar again.
+`C:\Python312\Scripts\aar.exe`. Leave the field empty to use the bundled aar again. Operating programs needs
+aar **0.5.0 or newer** (`pip install "aar-agent[all] @ git+https://github.com/fischerf/aar.git@v0.5.0"`); with
+an older aar the desktop tools are not offered.
 
 Extensions and tool servers are always installed with **the Python that runs aar** – the bundled one, or the
 Python that belongs to your agent program (`…\Scripts\aar.exe` → `…\python.exe`). The *Extensions* tab then

@@ -125,7 +125,22 @@ pub fn index_start(app: &AppHandle, s: &Settings) -> Result<(), String> {
     resolve_llm(app, s)?;
     let mut cmd = helper(app, s, &["index"])?;
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+    let child = cmd.spawn().map_err(|e| e.to_string())?;
+    *INDEXER.lock().unwrap() = Some(child);
+    Ok(())
+}
+
+/// The indexer started by this widget (it runs the bundled Python).
+static INDEXER: std::sync::Mutex<Option<std::process::Child>> = std::sync::Mutex::new(None);
+
+/// End the indexer at once (before an update replaces the runtime it runs
+/// from); it continues where it stopped on its next start.
+pub fn index_kill() {
+    if let Some(mut child) = INDEXER.lock().unwrap().take() {
+        if child.try_wait().ok().flatten().is_none() {
+            crate::platform::kill_tree(&mut child);
+        }
+    }
 }
 
 /// Delete the index entries (and thumbnails) outside the photo folders.

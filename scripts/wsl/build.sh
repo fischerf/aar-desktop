@@ -52,6 +52,15 @@ fi
 echo "==> tauri build ($PROFILE, $TARGET)"
 ARGS=(build --runner cargo-xwin --target "$TARGET" --bundles nsis)
 [[ $PROFILE == debug ]] && ARGS+=(--debug)
+# Update packages are signed (src-tauri/src/updates.rs). The private key lives only
+# in the VM (and the owner's offline backup), never in the repo.
+KEY=/root/.tauri/aar-desktop.key
+if [[ -f $KEY ]]; then
+  export TAURI_SIGNING_PRIVATE_KEY="$(cat "$KEY")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+else
+  echo "WARNING: no signing key ($KEY) - installer without update signature"
+  ARGS+=(--config src-tauri/unsigned.conf.json)
+fi
 npx tauri "${ARGS[@]}"
 
 cp src-tauri/Cargo.lock "$SRC/src-tauri/"
@@ -64,5 +73,8 @@ cp "$OUT/aar-desktop.exe" "$SRC/dist/aar-desktop.exe"
 # released installers in dist (same file name, different content).
 VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
 cp "$OUT/bundle/nsis/Aar_${VERSION}_x64-setup.exe" "$SRC/dist/"
+rm -f "$SRC/dist/Aar_${VERSION}_x64-setup.exe.sig"
+if [[ -f $KEY ]]; then cp "$OUT/bundle/nsis/Aar_${VERSION}_x64-setup.exe.sig" "$SRC/dist/"; fi
+python3 "$SRC/scripts/latest-json.py" "$SRC/dist" "$VERSION"
 echo "==> done:"
 ls -la "$SRC/dist"
