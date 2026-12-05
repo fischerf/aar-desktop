@@ -7,7 +7,7 @@ type VerbKey =
   | "read_file" | "write_file" | "edit_file" | "list_directory" | "find_files" | "grep" | "bash"
   | "powershell" | "acp_terminal" | "list_windows" | "focus_window" | "launch_app" | "close_window"
   | "get_ui_tree" | "click_element" | "set_text" | "send_keys" | "read_text" | "screenshot" | "click_at"
-  | "drag" | "spawn_agent" | "web_search" | "fetch" | "companion_status";
+  | "drag" | "paint_draw" | "color_map" | "spawn_agent" | "web_search" | "fetch" | "companion_status";
 
 const verbText = strings<VerbKey>({
   de: {
@@ -33,6 +33,8 @@ const verbText = strings<VerbKey>({
     screenshot: "Bildschirmfoto machen",
     click_at: "Klicken",
     drag: "Mit der Maus ziehen",
+    paint_draw: "In Paint malen",
+    color_map: "Bild ansehen",
     spawn_agent: "Helfer beauftragen",
     web_search: "Im Internet suchen",
     fetch: "Webseite abrufen",
@@ -60,6 +62,8 @@ const verbText = strings<VerbKey>({
     screenshot: "Take a screenshot",
     click_at: "Click",
     drag: "Drag with the mouse",
+    paint_draw: "Paint in Paint",
+    color_map: "Look at the picture",
     spawn_agent: "Ask a helper",
     web_search: "Search the web",
     fetch: "Open a web page",
@@ -87,6 +91,8 @@ const verbText = strings<VerbKey>({
     screenshot: "截屏",
     click_at: "点击",
     drag: "用鼠标拖动",
+    paint_draw: "在画图中绘画",
+    color_map: "查看图片",
     spawn_agent: "委托助手",
     web_search: "上网搜索",
     fetch: "打开网页",
@@ -98,7 +104,7 @@ const VERB_KEYS: Record<VerbKey, true> = {
   read_file: true, write_file: true, edit_file: true, list_directory: true, find_files: true, grep: true,
   bash: true, powershell: true, acp_terminal: true, list_windows: true, focus_window: true, launch_app: true,
   close_window: true, get_ui_tree: true, click_element: true, set_text: true, send_keys: true, read_text: true,
-  screenshot: true, click_at: true, drag: true, spawn_agent: true, web_search: true, fetch: true,
+  screenshot: true, click_at: true, drag: true, paint_draw: true, color_map: true, spawn_agent: true, web_search: true, fetch: true,
   companion_status: true,
 };
 
@@ -204,7 +210,7 @@ const EXTRA_TOOLS: Record<string, GroupKey> = {
 };
 
 type TextKey =
-  | "aWindow" | "anElement" | "inWhere" | "tool"
+  | "aWindow" | "anElement" | "inWhere" | "tool" | "shapes"
   | "kind_read" | "kind_edit" | "kind_delete" | "kind_move" | "kind_search" | "kind_execute" | "kind_fetch" | "kind_think"
   | "type_Edit" | "type_Button" | "type_Document" | "type_Hyperlink" | "type_MenuItem" | "type_ListItem"
   | "type_TabItem" | "type_CheckBox" | "type_ComboBox" | "type_Group" | "type_Pane";
@@ -215,6 +221,7 @@ const t = strings<TextKey>({
     anElement: "einem Element",
     inWhere: "in {where}",
     tool: "Werkzeug",
+    shapes: "{n} Formen",
     kind_read: "Etwas lesen",
     kind_edit: "Etwas ändern",
     kind_delete: "Etwas löschen",
@@ -240,6 +247,7 @@ const t = strings<TextKey>({
     anElement: "an element",
     inWhere: "in {where}",
     tool: "Tool",
+    shapes: "{n} shapes",
     kind_read: "Read something",
     kind_edit: "Change something",
     kind_delete: "Delete something",
@@ -265,6 +273,7 @@ const t = strings<TextKey>({
     anElement: "某个元素",
     inWhere: "在 {where} 中",
     tool: "工具",
+    shapes: "{n} 个图形",
     kind_read: "读取内容",
     kind_edit: "修改内容",
     kind_delete: "删除内容",
@@ -311,6 +320,8 @@ const DESKTOP_ICONS: Record<string, string> = {
   screenshot: "📸",
   click_at: "🖱️",
   drag: "🖱️",
+  paint_draw: "🎨",
+  color_map: "👀",
 };
 
 // ---------------------------------------------------------------------------
@@ -397,6 +408,12 @@ function desktopDetail(short: string, input: unknown): string {
     }
     case "send_keys":
       return [inputString(input, "keys"), where && t("inWhere", { where })].filter(Boolean).join(" ");
+    case "paint_draw": {
+      // The shapes are the "what"; the window is usually left out (Paint is found or started).
+      const shapes = input && typeof input === "object" ? (input as Record<string, unknown>).shapes : undefined;
+      const n = Array.isArray(shapes) ? t("shapes", { n: String(shapes.length) }) : "";
+      return [n, where && t("inWhere", { where })].filter(Boolean).join(" ") || "Paint";
+    }
     case "click_element":
     case "click_at":
     case "drag":

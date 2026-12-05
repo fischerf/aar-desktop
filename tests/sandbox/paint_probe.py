@@ -58,6 +58,30 @@ def dump_rects(hwnd: int, path: Path) -> None:
     log(f"rects: {len(lines)} elements -> {path.name}")
 
 
+def _find(hwnd: int, words: tuple[str, ...]):
+    """First button-like control whose name contains one of *words*."""
+    import uiautomation as auto
+
+    def walk(c, depth: int):
+        if depth > 30:
+            return None
+        for ch in c.GetChildren():
+            try:
+                name = (ch.Name or "").lower()
+                if ch.ControlTypeName in ("ButtonControl", "SplitButtonControl",
+                                          "ComboBoxControl", "MenuItemControl") and any(
+                        w in name for w in words):
+                    return ch
+            except Exception:  # noqa: BLE001
+                continue
+            found = walk(ch, depth + 1)
+            if found is not None:
+                return found
+        return None
+
+    return walk(auto.ControlFromHandle(hwnd), 0)
+
+
 def start_paint() -> int:
     from windows_mcp import uia
 
@@ -84,6 +108,28 @@ def probe() -> int:
     save_shot("paint-start.png")
     (OUT / "tree.txt").write_text(uia.ui_tree(hwnd, 30, 800), encoding="utf-8")
     dump_rects(hwnd, OUT / "rects.txt")
+    # Controls a Paint helper needs: colour dialog, shape fill, zoom to fit.
+    for i, words in enumerate((("bearbeiten", "edit color"), ("füllung", "fill"),
+                               ("anpassen", "fit"))):
+        ctl = _find(hwnd, words)
+        if ctl is None:
+            log(f"probe {words}: not found")
+            continue
+        log(f"probe {words}: {ctl.ControlTypeName} {ctl.Name!r} #{ctl.AutomationId}")
+        try:
+            uia.click(hwnd, f"automation_id={ctl.AutomationId}" if ctl.AutomationId
+                      else f"name={ctl.Name}")
+        except Exception as e:  # noqa: BLE001
+            log(f"  click failed: {e}")
+        time.sleep(1.5)
+        save_shot(f"probe-{i}.png")
+        for w in uia.list_windows():
+            log(f"  window {w.line()}")
+            if w.handle != hwnd and "paint" in (w.process or "").lower():
+                dump_rects(w.handle, OUT / f"probe-{i}-window.txt")
+        dump_rects(hwnd, OUT / f"probe-{i}-rects.txt")
+        auto.SendKeys("{Esc}", interval=0.05)
+        time.sleep(0.8)
     # Raw drag in the window centre with whatever tool is active.
     r = auto.ControlFromHandle(hwnd).BoundingRectangle
     cx, cy = r.xcenter(), r.ycenter()
@@ -175,14 +221,59 @@ async def scripted() -> int:
     return 1 if failures else 0
 
 
+# The same sunset through paint_draw: one call, Paint's tools do the rest.
+SUNSET = [
+    {"shape": "rectangle", "from": [0, 0], "to": [1, 0.16], "color": "#2B1B5A"},
+    {"shape": "rectangle", "from": [0, 0.16], "to": [1, 0.3], "color": "#6B2D7B"},
+    {"shape": "rectangle", "from": [0, 0.3], "to": [1, 0.42], "color": "#C8475E"},
+    {"shape": "rectangle", "from": [0, 0.42], "to": [1, 0.52], "color": "#F28C3A"},
+    {"shape": "rectangle", "from": [0, 0.52], "to": [1, 0.62], "color": "#FFC857"},
+    {"shape": "circle", "center": [0.5, 0.62], "radius": 0.16, "color": "#FFE36E"},
+    {"shape": "rectangle", "from": [0, 0.62], "to": [1, 1], "color": "#1D3E6E"},
+    {"shape": "brush", "points": [[0.42, 0.68], [0.58, 0.68]], "color": "#FFC857"},
+    {"shape": "brush", "points": [[0.38, 0.74], [0.62, 0.74]], "color": "#F28C3A"},
+    {"shape": "brush", "points": [[0.44, 0.8], [0.56, 0.8]], "color": "#FFC857"},
+    {"shape": "line", "from": [0.1, 0.2], "to": [0.16, 0.24], "color": "black"},
+    {"shape": "line", "from": [0.16, 0.24], "to": [0.22, 0.2], "color": "black"},
+    {"shape": "triangle", "from": [0.72, 0.5], "to": [0.98, 0.62], "color": "#3B2A4A"},
+]
+
+
+async def draw() -> int:
+    """paint_draw (+ color_map, element screenshot) through the MCP server, no LLM."""
+    import base64
+
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    params = StdioServerParameters(command=sys.executable, args=["-m", "windows_mcp.server"])
+    async with stdio_client(params) as (read, write), ClientSession(read, write) as s:
+        await s.initialize()
+        t0 = time.time()
+        res = await s.call_tool("paint_draw", {"shapes": SUNSET})
+        text = " ".join(getattr(c, "text", "") for c in res.content)
+        log(f"paint_draw {'ERR' if res.isError else 'ok'} {time.time() - t0:.0f}s:\n{text}")
+        res2 = await s.call_tool("color_map", {"window": "Paint", "element": "automation_id=image",
+                                               "columns": 20, "rows": 10})
+        log("color_map: " + " ".join(getattr(c, "text", "") for c in res2.content))
+        res3 = await s.call_tool("screenshot", {"window": "Paint", "element": "automation_id=image"})
+        for c in res3.content:
+            if getattr(c, "data", None):
+                (OUT / "draw-canvas.png").write_bytes(base64.b64decode(c.data))
+            else:
+                log("screenshot: " + c.text)
+        save_shot("draw-window.png")
+        return 1 if res.isError else 0
+
+
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     if MODE == "probe":
         return probe()
-    if MODE == "script":
+    if MODE in ("script", "draw"):
         import asyncio
 
-        return asyncio.run(scripted())
+        return asyncio.run(scripted() if MODE == "script" else draw())
     raise SystemExit(f"mode {MODE} not implemented yet")
 
 
