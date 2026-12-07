@@ -391,6 +391,20 @@ fn foreign_launch(app: &AppHandle, settings: &Settings, id: &str) -> Result<(Pat
     Ok((program, settings.custom_args.clone()))
 }
 
+/// No context size set and an own OpenAI-compatible server: take the size the
+/// server reports for the model, so aar shortens long conversations in time
+/// (without a size it never does, and the server rejects them at its limit).
+fn with_server_context(settings: &Settings, profiles: &[String]) -> Settings {
+    let mut s = settings.clone();
+    if s.context_window == 0 {
+        if let Some((kind, base_url, model, key)) = s.direct_connection(profiles) {
+            let n = crate::llm_config::detect_context(&kind, &base_url, &key, &model);
+            s.context_window = u32::try_from(n).unwrap_or(u32::MAX);
+        }
+    }
+    s
+}
+
 impl AgentProcess {
     /// Start (or restart) the agent. Returns the new generation id.
     pub fn start(&self, app: &AppHandle, settings: &Settings) -> Result<u64, String> {
@@ -412,7 +426,13 @@ impl AgentProcess {
             }
             None => {
                 let (program, prefix) = resolve_agent(app, &settings.agent_command)?;
-                let cmd = Self::aar_command(app, settings, &program, &prefix);
+                let profiles: Vec<String> = crate::llm_config::read_aar_config(&settings.aar_config_file(app))
+                    .profiles
+                    .into_iter()
+                    .map(|p| p.key)
+                    .collect();
+                let settings = &with_server_context(settings, &profiles);
+                let cmd = Self::aar_command(app, settings, &program, &prefix, &profiles);
                 let shown = prefix.iter().chain(settings.effective_args().iter()).cloned().collect();
                 (cmd, program, shown)
             }
@@ -439,7 +459,13 @@ impl AgentProcess {
     }
 
     /// aar with the widget's flags and environment (provider, rules, extensions).
-    fn aar_command(app: &AppHandle, settings: &Settings, program: &Path, prefix: &[String]) -> std::process::Command {
+    fn aar_command(
+        app: &AppHandle,
+        settings: &Settings,
+        program: &Path,
+        prefix: &[String],
+        profiles: &[String],
+    ) -> std::process::Command {
         let bundled = prefix.first().map(String::as_str) == Some("-m");
         let mut cmd = crate::platform::command(program);
         cmd.args(prefix).args(settings.effective_args());
@@ -455,12 +481,7 @@ impl AgentProcess {
             .env("AAR_DISABLED_EXTENSIONS", settings.disabled_extensions.join(","));
 
         // Cloud provider chosen in the settings: its API key (aar reads it from the environment).
-        let profiles: Vec<String> = crate::llm_config::read_aar_config(&settings.aar_config_file(app))
-            .profiles
-            .into_iter()
-            .map(|p| p.key)
-            .collect();
-        if let Some((var, key)) = settings.api_key_env(&profiles) {
+        if let Some((var, key)) = settings.api_key_env(profiles) {
             cmd.env(var, key);
         }
         // Desktop rules (who Aar is for office users, the user's folders) instead of

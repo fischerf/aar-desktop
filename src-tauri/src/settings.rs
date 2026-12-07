@@ -311,11 +311,12 @@ impl Settings {
             Some(cp) => (cp.kind.as_str(), cp.model.as_str(), cp.base_url.as_str()),
             None => (self.provider.as_str(), self.model.as_str(), self.base_url.as_str()),
         };
+        let base_url = crate::llm_config::agent_base_url(provider, base_url);
         for (flag, value) in [
             ("--config", self.config_path.as_str()),
             ("--provider", provider),
             ("--model", model),
-            ("--base-url", base_url),
+            ("--base-url", base_url.as_str()),
         ] {
             let v = value.trim();
             if !v.is_empty() && !args.iter().any(|a| a == flag) {
@@ -346,6 +347,20 @@ impl Settings {
         let key = self.api_keys.get(kind).map(|k| k.trim()).unwrap_or_default();
         let var = crate::llm_config::api_key_env(kind)?;
         (!key.is_empty()).then(|| (var, key.to_string()))
+    }
+
+    /// Connection the widget sets up itself (custom provider or provider type,
+    /// not a profile of the aar config): `(kind, base_url, model, key)`.
+    pub fn direct_connection(&self, profile_keys: &[String]) -> Option<(String, String, String, String)> {
+        let key = self.api_key_env(profile_keys).map(|(_, k)| k).unwrap_or_default();
+        if let Some(cp) = self.selected_custom_provider() {
+            return Some((cp.kind.trim().into(), cp.base_url.clone(), cp.model.clone(), key));
+        }
+        let kind = self.provider.trim();
+        if kind.is_empty() || profile_keys.iter().any(|k| k == kind) {
+            return None;
+        }
+        Some((kind.into(), self.base_url.clone(), self.model.clone(), key))
     }
 
     /// aar config file the agent will read.
@@ -628,6 +643,22 @@ mod tests {
         // Key goes to GEMINI_API_KEY even if the aar config has a "gemini" profile, and never on CLI.
         assert_eq!(s.api_key_env(&["gemini".into()]), Some(("GEMINI_API_KEY", "secret-key".into())));
         assert!(!serde_json::to_string(&s.effective_args()).unwrap().contains("secret-key"));
+        assert_eq!(s.direct_connection(&[]).unwrap().3, "secret-key");
+    }
+
+    #[test]
+    fn generic_server_gets_its_chat_endpoint() {
+        let mut s = Settings::default();
+        s.provider = "generic".into();
+        s.model = "qwen4-35b-a3b".into();
+        s.base_url = "http://127.0.0.1:8085/v1/".into();
+        s.api_keys.insert("generic".into(), "0".into());
+        let args = s.effective_args();
+        let i = args.iter().position(|a| a == "--base-url").unwrap();
+        assert_eq!(args[i + 1], "http://127.0.0.1:8085/v1/chat/completions");
+        let (kind, url, model, key) = s.direct_connection(&[]).unwrap();
+        assert_eq!((kind.as_str(), url.as_str(), model.as_str(), key.as_str()), ("generic", "http://127.0.0.1:8085/v1/", "qwen4-35b-a3b", "0"));
+        assert!(s.direct_connection(&["generic".into()]).is_none(), "a profile brings its own settings");
     }
 
     #[test]

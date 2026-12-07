@@ -431,11 +431,23 @@ async function run(colorScheme) {
   check((await page.inputValue("#set-provider")) === "anthropic" && (await page.inputValue("#set-apikey")) === "sk-test",
     "settings reopen with provider and key");
 
+  // Own OpenAI-compatible server: "Test" shows the context size it reports.
+  await page.selectOption("#set-provider", "generic");
+  await page.fill("#set-apikey", "0");
+  await page.fill("#set-baseurl", "http://127.0.0.1:8085/v1");
+  await page.fill("#set-context", "4096");
+  await page.click("#btn-test");
+  await page.waitForSelector("#test-result.ok");
+  check((await page.innerText("#test-result")).includes("65536"), "test shows the server's context size");
+  check((await page.getAttribute("#set-context", "placeholder")).includes("65536"), "context field offers the server's size");
+
   // Switch to an unreachable profile + save -> agent restarts with it, preflight warns.
   await page.selectOption("#set-provider", "remote");
   check((await page.inputValue("#set-model")) === "" && await page.isHidden("#apikey-row"), "switching clears the cloud model");
+  check((await page.inputValue("#set-context")) === "", "switching clears the context size");
   check((await page.getAttribute("#set-baseurl", "placeholder")) === "http://127.0.0.1:11435", "placeholder follows profile");
   await page.fill("#set-baseurl", "");
+  await page.fill("#set-context", "32.768");
   await page.screenshot({ path: `${OUT}/connection-${colorScheme}.png` });
   const startsBefore = await page.evaluate(() => window.__shim.starts.length);
   const newsBeforeRemote = await page.evaluate(() => window.__shim.sent.filter((m) => m.method === "session/new").length);
@@ -443,6 +455,7 @@ async function run(colorScheme) {
   await page.waitForFunction((n) => window.__shim.starts.length > n, startsBefore);
   const started = await page.evaluate(() => window.__shim.starts.at(-1));
   check(started.provider === "remote", "agent restarted with new provider");
+  check(started.contextWindow === 32768, `typed context size is saved: ${started.contextWindow}`);
   await page.waitForFunction((n) => window.__shim.sent.filter((m) => m.method === "session/new").length > n, newsBeforeRemote);
   const order = await page.evaluate(() => window.__shim.sent.map((m) => m.method).filter((m) => m?.startsWith("session/")));
   check(order.lastIndexOf("session/new") > order.lastIndexOf("session/load"), "unknown session ({}) falls back to session/new");

@@ -37,8 +37,14 @@ aar-desktop.exe (Tauri 2)                          aar (bundled runtime, Python 
   the setting `desktopControl`), the photo server (only when photo folders are set) and the user's tool servers.
 - **Permission cards** answer `session/request_permission` with `allow_once`, `allow_always` or `reject_once`.
 - **Images** from the chat are scaled to at most 1280 px JPEG in the WebView and sent as ACP image blocks.
-- **The context indicator** takes the context size from the settings or the aar profile (`context_window` or
-  `extra.num_ctx`) and the usage from ACP `usage_update` messages.
+- **The context indicator** takes the context size from the settings (⚙ → Language model connection → Context
+  size), the aar profile (`context_window` or `extra.num_ctx`) or – for an own OpenAI-compatible server – the size
+  the server reports (`/models`: `max_model_len`, `context_length`, …; llama.cpp `/props`, LM Studio
+  `/api/v0/models`), which is also passed to aar as `--context-window` at start. The usage comes from ACP
+  `usage_update` messages.
+- **OpenAI-compatible servers**: aar's `generic` provider posts to the address as is, so the widget turns a base
+  address ending in `/v1` into `…/v1/chat/completions` (`llm_config::agent_base_url`; the `openai` type gets it
+  without `/chat/completions`). *Test* posts a one-token request to that endpoint, not just the model list.
 - **Languages**: German, English and Simplified Chinese. In TypeScript each module defines its texts with
   `strings({de, en, zh})` in `src/i18n.ts`; static HTML uses `data-i18n*` attributes; Rust uses `tr()` / `trf!`
   in `i18n.rs` (tray menu, error messages). New texts always need all three languages and should be written for

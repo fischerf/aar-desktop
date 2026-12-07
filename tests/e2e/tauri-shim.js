@@ -431,6 +431,8 @@
           window.__shim.providerChecks = [...(window.__shim.providerChecks ?? []), args];
           if (args.apiKey === "sk-bad")
             return { reachable: false, message: "Der API-Schlüssel wurde abgelehnt. Bitte prüfe ihn.", models: [] };
+          if (args.kind === "generic")
+            return { reachable: true, message: "Verbunden – der Schlüssel funktioniert (1 Modelle).", models: ["qwen4-35b-a3b"], contextWindow: 65536 };
           if (args.kind === "gemini" && args.baseUrl)
             return { reachable: true, message: "Verbunden – der Schlüssel funktioniert.", models: [] };
           return { reachable: true, message: "Verbunden – der Schlüssel funktioniert (2 Modelle).", models: ["claude-sonnet-4-6", "claude-haiku-4-5"] };

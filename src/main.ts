@@ -276,6 +276,11 @@ const t = strings({
     checking: "Prüfe {url} …",
     models: "Modelle: {models}",
     modelNotOnServer: "⚠ „{model}“ ist auf diesem Server nicht vorhanden.",
+    contextSize: "Kontextgröße (Tokens)",
+    contextSizeHint: "(leer = automatisch)",
+    contextAuto: "automatisch",
+    contextAutoValue: "automatisch: {n} (vom Server)",
+    contextFromServer: "Kontextgröße laut Server: {n} Tokens",
     sessionOptionsOffline: "Nicht verbunden – Sitzungsoptionen nicht verfügbar.",
     optionChangeFailed: "Konnte {name} nicht ändern: {error}",
     reconnecting: "Verbinde neu …",
@@ -503,6 +508,11 @@ const t = strings({
     checking: "Checking {url} …",
     models: "Models: {models}",
     modelNotOnServer: "⚠ “{model}” is not available on this server.",
+    contextSize: "Context size (tokens)",
+    contextSizeHint: "(empty = automatic)",
+    contextAuto: "automatic",
+    contextAutoValue: "automatic: {n} (from the server)",
+    contextFromServer: "Context size reported by the server: {n} tokens",
     sessionOptionsOffline: "Not connected – conversation options are not available.",
     optionChangeFailed: "Could not change {name}: {error}",
     reconnecting: "Reconnecting …",
@@ -730,6 +740,11 @@ const t = strings({
     checking: "正在检查 {url} …",
     models: "模型：{models}",
     modelNotOnServer: "⚠ 此服务器上没有“{model}”。",
+    contextSize: "上下文大小（令牌）",
+    contextSizeHint: "（留空 = 自动）",
+    contextAuto: "自动",
+    contextAutoValue: "自动：{n}（来自服务器）",
+    contextFromServer: "服务器报告的上下文大小：{n} 个令牌",
     sessionOptionsOffline: "未连接 – 无法使用对话选项。",
     optionChangeFailed: "无法更改{name}：{error}",
     reconnecting: "正在重新连接…",
@@ -791,6 +806,8 @@ interface EndpointCheck {
   reachable: boolean;
   message: string;
   models: string[];
+  /** Context size the server reports for the model (0 = unknown). */
+  contextWindow?: number;
 }
 
 const LAST_SESSION_KEY = "aar-ui:last-session";
@@ -1044,6 +1061,7 @@ async function preflight(status: (text: string) => void): Promise<boolean> {
         addError(t("modelMissing", { model: customProv.model }), t("availableModels", { models: r.models.join(", ") }), toSettings);
         return false;
       }
+      serverContext(r);
       return true;
     }
     // Cloud provider chosen in the settings (not a profile): is the key there and valid?
@@ -1066,6 +1084,7 @@ async function preflight(status: (text: string) => void): Promise<boolean> {
         addError(t("modelMissing", { model: s.model }), t("availableModels", { models: r.models.join(", ") }), toSettings);
         return false;
       }
+      serverContext(r);
       return true;
     }
     const url = s.baseUrl || profile?.baseUrl;
@@ -1115,6 +1134,14 @@ async function preflight(status: (text: string) => void): Promise<boolean> {
     console.warn("preflight failed", e);
     return true;
   }
+}
+
+/** No size from the settings or the profile: the one the server reports (aar
+ * got it at start as well; its usage updates confirm it later). */
+function serverContext(r: EndpointCheck) {
+  if (ctx.size || !r.contextWindow) return;
+  ctx.size = r.contextWindow;
+  renderContext();
 }
 
 const isLocalUrl = (url: string) => /^(https?:\/\/)?(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(url);
@@ -2456,6 +2483,8 @@ async function openSettings() {
   field("set-config").value = loadedSettings.configPath;
   field("set-baseurl").value = loadedSettings.baseUrl;
   field("set-model").value = loadedSettings.model;
+  field("set-context").value = loadedSettings.contextWindow ? String(loadedSettings.contextWindow) : "";
+  field("set-context").placeholder = t("contextAuto");
   apiKeys = { ...(loadedSettings.apiKeys ?? {}) };
   keyKind = "";
   customProviders = (loadedSettings.customProviders ?? []).map((p) => ({ ...p }));
@@ -2672,6 +2701,12 @@ function fillModelList(models: string[]) {
   }
 }
 
+/** Context size typed in the settings (0 = automatic: profile or server). */
+function contextField(): number {
+  const n = Number(field("set-context").value.replace(/[\s.,_']/g, ""));
+  return Number.isInteger(n) && n > 0 ? n : 0;
+}
+
 async function testConnection() {
   flushCustomDraft();
   const cp = selectedCustom();
@@ -2689,6 +2724,8 @@ async function testConnection() {
     fillModelList(r.models);
     let text = r.message;
     if (r.reachable && model && r.models.length && !r.models.includes(model)) text += `\n${t("modelNotOnServer", { model })}`;
+    if (r.contextWindow) text += `\n${t("contextFromServer", { n: r.contextWindow })}`;
+    field("set-context").placeholder = r.contextWindow ? t("contextAutoValue", { n: r.contextWindow }) : t("contextAuto");
     setHint("test-result", text, r.reachable ? "ok" : "bad");
     return;
   }
@@ -3089,6 +3126,7 @@ async function saveSettings() {
     provider: providerSelect.value,
     model: cp ? "" : field("set-model").value.trim(),
     baseUrl: cp ? "" : field("set-baseurl").value.trim(),
+    contextWindow: contextField(),
     configPath: field("set-config").value.trim(),
     desktopControl: field("set-desktop").checked,
     autostart: field("set-autostart").checked,
@@ -3121,7 +3159,7 @@ async function saveSettings() {
     return;
   }
   uiSettings = next;
-  const keys: (keyof Settings)[] = ["agent", "customCommand", "agentCommand", "workingDir", "provider", "model", "baseUrl", "configPath", "desktopControl"];
+  const keys: (keyof Settings)[] = ["agent", "customCommand", "agentCommand", "workingDir", "provider", "model", "baseUrl", "contextWindow", "configPath", "desktopControl"];
   const prevCustom = findCustomProvider(loadedSettings.customProviders, loadedSettings.provider);
   const nextCustom = findCustomProvider(next.customProviders, next.provider);
   const args = (a: string[] | undefined) => (a ?? []).join("\u0000");
@@ -3256,9 +3294,11 @@ $("set-agent").addEventListener("change", () => showAgentChoice());
 providerSelect.addEventListener("change", () => {
   flushCustomDraft();
   setHint("test-result", "");
-  // Model and address belong to the previous choice.
+  // Model, address and context size belong to the previous choice.
   field("set-model").value = "";
   field("set-baseurl").value = "";
+  field("set-context").value = "";
+  field("set-context").placeholder = t("contextAuto");
   fillModelList([]);
   updateConnectionPlaceholders();
 });

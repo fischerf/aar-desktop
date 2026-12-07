@@ -845,7 +845,7 @@ fn aar_config_info(app: AppHandle, state: State<AppState>, config_path: Option<S
 async fn check_endpoint(url: String) -> llm_config::EndpointCheck {
     tauri::async_runtime::spawn_blocking(move || llm_config::check_endpoint(&url))
         .await
-        .unwrap_or_else(|e| llm_config::EndpointCheck { reachable: false, message: e.to_string(), models: vec![] })
+        .unwrap_or_else(|e| llm_config::EndpointCheck { reachable: false, message: e.to_string(), ..Default::default() })
 }
 
 /// Cloud provider (anthropic, openai, gemini, generic): is the key valid, which
