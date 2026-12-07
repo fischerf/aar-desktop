@@ -87,13 +87,15 @@ pub fn read_aar_config(path: &Path) -> AarConfigInfo {
     info
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct EndpointCheck {
     pub reachable: bool,
     pub message: String,
     /// Models reported by an Ollama server (`/api/tags`), if available.
     pub models: Vec<String>,
+    /// Context size the server reports for the model (tokens; 0 = unknown).
+    pub context_window: u64,
 }
 
 /// Split `http://host:port/path` into (scheme, host, port).
@@ -132,7 +134,7 @@ fn parse_url(url: &str) -> Result<(String, String, u16), String> {
 }
 
 pub fn check_endpoint(url: &str) -> EndpointCheck {
-    let fail = |m: String| EndpointCheck { reachable: false, message: m, models: vec![] };
+    let fail = |m: String| EndpointCheck { reachable: false, message: m, ..Default::default() };
     let (scheme, host, port) = match parse_url(url) {
         Ok(v) => v,
         Err(e) => return fail(e),
@@ -159,7 +161,7 @@ pub fn check_endpoint(url: &str) -> EndpointCheck {
     let mut result = EndpointCheck {
         reachable: true,
         message: trf!("{host}:{port} ist erreichbar", "{host}:{port} is reachable", "{host}:{port} 可以连接"),
-        models: vec![],
+        ..Default::default()
     };
 
     // Plain HTTP: ask an Ollama server which models it has.
@@ -204,6 +206,33 @@ pub fn api_key_env(kind: &str) -> Option<&'static str> {
         "gemini" => Some("GEMINI_API_KEY"),
         "generic" => Some("GENERIC_API_KEY"),
         _ => None,
+    }
+}
+
+/// Chat endpoint for aar's `generic` provider, which posts to the address as is:
+/// an OpenAI-style base address (`…/v1`, as servers document it) gets
+/// `/chat/completions`; anything else (full endpoint, company gateway) stays.
+pub fn generic_chat_url(base_url: &str) -> String {
+    let base = base_url.trim().trim_end_matches('/');
+    let last = base.rsplit('/').next().unwrap_or_default();
+    let version = last.len() > 1 && last.starts_with('v') && last[1..].chars().all(|c| c.is_ascii_digit());
+    if version && base.contains("://") {
+        format!("{base}/chat/completions")
+    } else {
+        base.to_string()
+    }
+}
+
+/// Address handed to aar (`--base-url`): `generic` needs the chat endpoint, the
+/// OpenAI SDK appends `/chat/completions` itself (so it must not be there twice).
+pub fn agent_base_url(kind: &str, base_url: &str) -> String {
+    match kind.trim() {
+        "generic" => generic_chat_url(base_url),
+        "openai" => {
+            let base = base_url.trim().trim_end_matches('/');
+            base.strip_suffix("/chat/completions").unwrap_or(base).to_string()
+        }
+        _ => base_url.trim().to_string(),
     }
 }
 
@@ -277,11 +306,11 @@ fn connected_ok(models: Vec<String>) -> EndpointCheck {
             models.len()
         )
     };
-    EndpointCheck { reachable: true, message, models }
+    EndpointCheck { reachable: true, message, models, context_window: 0 }
 }
 
 fn map_provider_error(kind: &str, url: &str, err: ureq::Error) -> EndpointCheck {
-    let fail = |m: String| EndpointCheck { reachable: false, message: m, models: vec![] };
+    let fail = |m: String| EndpointCheck { reachable: false, message: m, ..Default::default() };
     match err {
         ureq::Error::Status(401 | 403, _) => fail(
             tr(
@@ -323,10 +352,10 @@ fn check_custom_gemini(agent: &ureq::Agent, base_url: &str, key: &str) -> Endpoi
     }
 }
 
-/// Fallback probe for single-model OpenAI-compatible (`generic`) gateways that
-/// do not expose a `/models` route (e.g. company API gateways).
-fn check_generic_post(agent: &ureq::Agent, base_url: &str, key: &str, model: &str) -> EndpointCheck {
-    let url = base_url.trim().trim_end_matches('/');
+/// Probe the chat endpoint aar's `generic` provider will post to (a model list
+/// alone does not prove the address: `…/v1/models` works while `…/v1` is a 404).
+fn check_generic_post(agent: &ureq::Agent, base_url: &str, key: &str, model: &str) -> Result<(), EndpointCheck> {
+    let url = generic_chat_url(base_url);
     let mut body = serde_json::json!({
         "messages": [{ "role": "user", "content": "ping" }],
         "max_completion_tokens": 1
@@ -335,13 +364,130 @@ fn check_generic_post(agent: &ureq::Agent, base_url: &str, key: &str, model: &st
         body["model"] = Value::String(model.trim().to_string());
     }
     match agent
-        .post(url)
+        .post(&url)
         .set("api-key", key)
         .set("authorization", &format!("Bearer {key}"))
         .send_json(body)
     {
-        Ok(_) => connected_ok(vec![]),
-        Err(e) => map_provider_error("generic", url, e),
+        Ok(_) => Ok(()),
+        Err(ureq::Error::Status(404 | 405, _)) => Err(EndpointCheck {
+            reachable: false,
+            message: trf!(
+                "Unter {url} gibt es keinen Chat-Endpunkt. Die Adresse endet meist auf /v1 oder /v1/chat/completions.",
+                "There is no chat endpoint at {url}. The address usually ends in /v1 or /v1/chat/completions.",
+                "{url} 下没有聊天接口。地址通常以 /v1 或 /v1/chat/completions 结尾。"
+            ),
+            ..Default::default()
+        }),
+        Err(e) => Err(map_provider_error("generic", &url, e)),
+    }
+}
+
+/// Context size in a model entry of a model list: vLLM and similar servers
+/// (`max_model_len`), OpenRouter (`context_length`), LM Studio, Groq, Mistral,
+/// Anthropic, Gemini (`inputTokenLimit`).
+fn entry_context(m: &Value) -> u64 {
+    const KEYS: [&str; 7] = [
+        "loaded_context_length",
+        "max_model_len",
+        "context_length",
+        "context_window",
+        "max_context_length",
+        "max_input_tokens",
+        "inputTokenLimit",
+    ];
+    KEYS.iter()
+        .find_map(|k| m.get(*k).and_then(Value::as_u64).filter(|n| *n > 0))
+        .or_else(|| m.pointer("/top_provider/context_length").and_then(Value::as_u64))
+        .unwrap_or(0)
+}
+
+/// Context size of `model` in a model list (the only model when none is given).
+fn list_context(json: &Value, model: &str) -> u64 {
+    let Some(list) = json.get("data").or_else(|| json.get("models")).and_then(Value::as_array) else {
+        return 0;
+    };
+    let id = |m: &Value| {
+        m.get("id")
+            .or_else(|| m.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim_start_matches("models/")
+            .to_string()
+    };
+    let model = model.trim();
+    let entry = if model.is_empty() { (list.len() == 1).then(|| &list[0]) } else { list.iter().find(|m| id(m) == model) };
+    entry.map_or(0, entry_context)
+}
+
+/// `scheme://host:port` of an address.
+fn origin(url: &str) -> Option<String> {
+    let (scheme, rest) = url.trim().split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next().filter(|a| !a.is_empty())?;
+    Some(format!("{scheme}://{authority}"))
+}
+
+/// Local servers whose OpenAI model list has no context size: llama.cpp
+/// (`/props`, size per slot) and LM Studio (`/api/v0/models`).
+fn server_context(agent: &ureq::Agent, base_url: &str, model: &str) -> u64 {
+    let Some(origin) = origin(base_url) else { return 0 };
+    let get = |path: &str| -> Option<Value> { agent.get(&format!("{origin}{path}")).call().ok()?.into_json().ok() };
+    if let Some(props) = get("/props") {
+        let n = props
+            .pointer("/default_generation_settings/n_ctx")
+            .or_else(|| props.get("n_ctx"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        if n > 0 {
+            return n;
+        }
+    }
+    get("/api/v0/models").map_or(0, |j| list_context(&j, model))
+}
+
+enum ModelsError {
+    /// Nothing to ask (no address, unknown provider): message for the user.
+    Input(String),
+    /// The request failed (URL, error).
+    Http(String, ureq::Error),
+}
+
+/// GET the model list of a provider.
+fn fetch_models(agent: &ureq::Agent, kind: &str, base_url: &str, key: &str) -> Result<Value, ModelsError> {
+    let (url, headers) = models_request(kind, base_url, key).map_err(ModelsError::Input)?;
+    let mut req = agent.get(&url);
+    for (name, value) in &headers {
+        req = req.set(name, value);
+    }
+    match req.call() {
+        Ok(resp) => Ok(resp.into_json().unwrap_or(Value::Null)),
+        Err(e) => Err(ModelsError::Http(url, e)),
+    }
+}
+
+/// aar's `openai` provider talks to an own server without a key (aar >= 469b509
+/// sends a placeholder); OpenAI itself and the other providers need one.
+pub fn key_optional(kind: &str, base_url: &str) -> bool {
+    kind.trim() == "openai" && !base_url.trim().is_empty()
+}
+
+/// Connections whose context size the widget asks the server for: an own
+/// OpenAI-compatible server (aar knows the size of cloud models and Ollama's).
+pub fn asks_server_context(kind: &str, base_url: &str) -> bool {
+    matches!(kind.trim(), "openai" | "generic") && !base_url.trim().is_empty()
+}
+
+/// Context size an OpenAI-compatible server (own address) reports for `model`
+/// (0 = unknown). For aar's start when no size is set; short timeouts.
+pub fn detect_context(kind: &str, base_url: &str, key: &str, model: &str) -> u64 {
+    if !asks_server_context(kind, base_url) {
+        return 0;
+    }
+    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(4)).build();
+    let Ok(json) = fetch_models(&agent, kind.trim(), base_url, key.trim()) else { return 0 };
+    match list_context(&json, model) {
+        0 => server_context(&agent, base_url, model),
+        n => n,
     }
 }
 
@@ -369,34 +515,47 @@ fn model_ids(json: &Value) -> Vec<String> {
 }
 
 pub fn check_provider(kind: &str, base_url: &str, key: &str, model: &str) -> EndpointCheck {
-    let fail = |m: String| EndpointCheck { reachable: false, message: m, models: vec![] };
+    let fail = |m: String| EndpointCheck { reachable: false, message: m, ..Default::default() };
     let key = key.trim();
-    if key.is_empty() {
+    if key.is_empty() && !key_optional(kind, base_url) {
         return fail(tr("Bitte den API-Schlüssel eintragen.", "Please enter the API key.", "请填写 API 密钥。").into());
+    }
+    if kind == "generic" && base_url.trim().is_empty() {
+        return fail(tr("Bitte die Server-Adresse eintragen.", "Please enter the server address.", "请填写服务器地址。").into());
     }
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).build();
     // Custom Gemini HTTP gateway (base_url set): aar uses HTTP mode with :generateContent.
     if kind == "gemini" && !base_url.trim().is_empty() {
         return check_custom_gemini(&agent, base_url, key);
     }
-    let (url, headers) = match models_request(kind, base_url, key) {
-        Ok(r) => r,
-        Err(e) => return fail(e),
+    let json = match fetch_models(&agent, kind, base_url, key) {
+        Ok(json) => Some(json),
+        // Single-model gateways (e.g. company API gateways) have no model list.
+        Err(ModelsError::Http(_, ureq::Error::Status(404 | 405, _))) if kind == "generic" => None,
+        Err(ModelsError::Input(message)) => return fail(message),
+        Err(ModelsError::Http(url, e)) => return map_provider_error(kind, &url, e),
     };
-    let mut req = agent.get(&url);
-    for (name, value) in &headers {
-        req = req.set(name, value);
-    }
-    match req.call() {
-        Ok(resp) => {
-            let json: Value = resp.into_json().unwrap_or(Value::Null);
-            connected_ok(model_ids(&json))
+    if kind == "generic" {
+        if let Err(problem) = check_generic_post(&agent, base_url, key, model) {
+            return problem;
         }
-        Err(ureq::Error::Status(404 | 405, _)) if kind == "generic" => {
-            check_generic_post(&agent, base_url, key, model)
-        }
-        Err(e) => map_provider_error(kind, &url, e),
     }
+    let Some(json) = json else { return connected_ok(vec![]) };
+    let mut result = connected_ok(model_ids(&json));
+    if key.is_empty() {
+        result.message = trf!(
+            "Verbunden – ohne API-Schlüssel ({} Modelle).",
+            "Connected – without an API key ({} models).",
+            "已连接 – 无需 API 密钥（{} 个模型）。",
+            result.models.len()
+        );
+    }
+    result.context_window = list_context(&json, model);
+    if result.context_window == 0 && !base_url.trim().is_empty() && matches!(kind, "openai" | "generic") {
+        let quick = ureq::AgentBuilder::new().timeout(Duration::from_secs(4)).build();
+        result.context_window = server_context(&quick, base_url, model);
+    }
+    result
 }
 
 #[cfg(test)]
@@ -472,6 +631,114 @@ mod tests {
         assert!(!check_provider("anthropic", "", " ", "").reachable);
         assert_eq!(api_key_env("gemini"), Some("GEMINI_API_KEY"));
         assert_eq!(api_key_env("ollama"), None);
+    }
+
+    #[test]
+    fn generic_gets_the_chat_endpoint() {
+        assert_eq!(generic_chat_url("http://127.0.0.1:8085/v1/"), "http://127.0.0.1:8085/v1/chat/completions");
+        assert_eq!(generic_chat_url("https://api.groq.com/openai/v1"), "https://api.groq.com/openai/v1/chat/completions");
+        assert_eq!(generic_chat_url("https://x.example/v1/chat/completions/"), "https://x.example/v1/chat/completions");
+        // Company gateways take their own full address.
+        assert_eq!(generic_chat_url("https://api.provider.com/gpt/gpt-5.1"), "https://api.provider.com/gpt/gpt-5.1");
+        assert_eq!(generic_chat_url("http://host:8080"), "http://host:8080");
+        assert_eq!(generic_chat_url(""), "");
+        assert_eq!(agent_base_url("generic", " http://h/v1 "), "http://h/v1/chat/completions");
+        assert_eq!(agent_base_url("openai", "http://h/v1/chat/completions"), "http://h/v1");
+        assert_eq!(agent_base_url("ollama", " http://localhost:11434 "), "http://localhost:11434");
+        assert!(!check_provider("generic", "", "k", "").reachable);
+    }
+
+    #[test]
+    fn context_from_model_lists() {
+        let vllm: Value = serde_json::from_str(
+            r#"{"data":[{"id":"qwen4-35b-a3b","max_model_len":65536,"object":"model"}],"object":"list"}"#,
+        )
+        .unwrap();
+        assert_eq!(list_context(&vllm, "qwen4-35b-a3b"), 65536);
+        assert_eq!(list_context(&vllm, ""), 65536, "only model");
+        assert_eq!(list_context(&vllm, "other"), 0);
+        let router: Value = serde_json::from_str(
+            r#"{"data":[{"id":"a","context_length":131072},{"id":"b","top_provider":{"context_length":32768}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(list_context(&router, "a"), 131072);
+        assert_eq!(list_context(&router, "b"), 32768);
+        assert_eq!(list_context(&router, ""), 0, "several models, none chosen");
+        let gemini: Value =
+            serde_json::from_str(r#"{"models":[{"name":"models/g1","inputTokenLimit":1048576}]}"#).unwrap();
+        assert_eq!(list_context(&gemini, "g1"), 1048576);
+        let lmstudio: Value = serde_json::from_str(
+            r#"{"data":[{"id":"m","max_context_length":32768,"loaded_context_length":8192}]}"#,
+        )
+        .unwrap();
+        assert_eq!(list_context(&lmstudio, "m"), 8192, "the loaded size counts");
+        assert_eq!(origin("http://127.0.0.1:8085/v1/").as_deref(), Some("http://127.0.0.1:8085"));
+        assert_eq!(origin("no-scheme"), None);
+        assert_eq!(detect_context("ollama", "http://localhost:11434", "", "m"), 0);
+        assert_eq!(detect_context("generic", "", "k", "m"), 0);
+    }
+
+    /// Local HTTP server answering GET `path` with the JSON of `routes` (404
+    /// otherwise). Returns its address `http://127.0.0.1:<port>`.
+    fn fake_server(routes: &'static [(&'static str, &'static str)]) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut req = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => req.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let text = String::from_utf8_lossy(&req);
+                let path = text.split_whitespace().nth(1).unwrap_or_default().to_string();
+                let (status, body) = match routes.iter().find(|(p, _)| *p == path) {
+                    Some((_, body)) => ("200 OK", *body),
+                    None => ("404 Not Found", "{}"),
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        addr
+    }
+
+    #[test]
+    fn detects_context_from_the_server() {
+        // vLLM-like engine: the size is in the model list.
+        let engine = fake_server(&[(
+            "/v1/models",
+            r#"{"object":"list","data":[{"id":"qwen4-35b-a3b","object":"model","max_model_len":65536}]}"#,
+        )]);
+        assert_eq!(detect_context("openai", &format!("{engine}/v1"), "", "qwen4-35b-a3b"), 65536);
+        assert_eq!(detect_context("generic", &format!("{engine}/v1/chat/completions"), "", "qwen4-35b-a3b"), 65536);
+        // An own server needs no key with `openai` (aar sends a placeholder).
+        let r = check_provider("openai", &format!("{engine}/v1"), "", "qwen4-35b-a3b");
+        assert!(r.reachable, "{}", r.message);
+        assert_eq!((r.models.as_slice(), r.context_window), (&["qwen4-35b-a3b".to_string()][..], 65536));
+        assert!(!check_provider("openai", "", "", "gpt").reachable, "OpenAI itself needs the key");
+        assert!(!check_provider("generic", &format!("{engine}/v1"), "", "m").reachable, "generic keeps the key");
+        assert!(key_optional("openai", "http://127.0.0.1:8085/v1") && !key_optional("openai", "") && !key_optional("anthropic", "http://x"));
+        // llama.cpp: no size in the list, but /props has the slot size.
+        let llama = fake_server(&[
+            ("/v1/models", r#"{"data":[{"id":"m","object":"model"}]}"#),
+            ("/props", r#"{"default_generation_settings":{"n_ctx":65536}}"#),
+        ]);
+        assert_eq!(detect_context("openai", &format!("{llama}/v1"), "", "m"), 65536);
+        // A server that reports nothing, and one that is not there: 0.
+        let silent = fake_server(&[("/v1/models", r#"{"data":[{"id":"m"}]}"#)]);
+        assert_eq!(detect_context("openai", &format!("{silent}/v1"), "", "m"), 0);
+        assert_eq!(detect_context("openai", "http://127.0.0.1:1/v1", "", "m"), 0);
+        assert!(asks_server_context("openai", "http://h/v1"));
+        assert!(!asks_server_context("openai", " "), "OpenAI's own service: aar knows its models");
+        assert!(!asks_server_context("ollama", "http://localhost:11434"));
     }
 
     #[test]

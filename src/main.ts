@@ -15,7 +15,7 @@ import {
 import { Mascot, moodLabel, type Mood } from "./mascot";
 import { renderMarkdown } from "./markdown";
 import { describeTool, filePathsIn, forgetDesktop, learnFromTool, prettyJson, toolFileCandidates, toolOutputText } from "./tools";
-import { fmtBytes, hasModel, SetupWizard, type CloudSetupResult, type OllamaStatus } from "./setup";
+import { fmtBytes, hasModel, keyOptional, SetupWizard, type CloudSetupResult, type OllamaStatus } from "./setup";
 import { AddonsView, splitArgs, type AddonSettings } from "./addons";
 import { photoResultCard, PhotosView } from "./photos";
 import { applyStatic, lang, LANG_NAMES, LANGS, locale, onLangChange, resolveLang, setLang, strings } from "./i18n";
@@ -276,6 +276,13 @@ const t = strings({
     checking: "Prüfe {url} …",
     models: "Modelle: {models}",
     modelNotOnServer: "⚠ „{model}“ ist auf diesem Server nicht vorhanden.",
+    contextSize: "Kontextgröße (Tokens)",
+    contextSizeHint: "(leer = automatisch)",
+    contextAuto: "automatisch",
+    contextAutoValue: "automatisch – vom Server: {n}",
+    contextFromServer: "Kontextgröße laut Server: {n} Tokens",
+    contextUnknown:
+      "⚠ Der Server nennt keine Kontextgröße. Ohne sie fasst Aar lange Aufgaben nicht zusammen – sie brechen ab, sobald das Limit des Servers erreicht ist. Bitte die Kontextgröße des Servers oben im Feld „Kontextgröße“ eintragen.",
     sessionOptionsOffline: "Nicht verbunden – Sitzungsoptionen nicht verfügbar.",
     optionChangeFailed: "Konnte {name} nicht ändern: {error}",
     reconnecting: "Verbinde neu …",
@@ -503,6 +510,13 @@ const t = strings({
     checking: "Checking {url} …",
     models: "Models: {models}",
     modelNotOnServer: "⚠ “{model}” is not available on this server.",
+    contextSize: "Context size (tokens)",
+    contextSizeHint: "(empty = automatic)",
+    contextAuto: "automatic",
+    contextAutoValue: "automatic – from the server: {n}",
+    contextFromServer: "Context size reported by the server: {n} tokens",
+    contextUnknown:
+      "⚠ The server does not report a context size. Without it, Aar cannot condense long tasks – they stop once the server's limit is reached. Please enter the server's context size in the “Context size” field above.",
     sessionOptionsOffline: "Not connected – conversation options are not available.",
     optionChangeFailed: "Could not change {name}: {error}",
     reconnecting: "Reconnecting …",
@@ -730,6 +744,13 @@ const t = strings({
     checking: "正在检查 {url} …",
     models: "模型：{models}",
     modelNotOnServer: "⚠ 此服务器上没有“{model}”。",
+    contextSize: "上下文大小（令牌）",
+    contextSizeHint: "（留空 = 自动）",
+    contextAuto: "自动",
+    contextAutoValue: "自动 – 来自服务器：{n}",
+    contextFromServer: "服务器报告的上下文大小：{n} 个令牌",
+    contextUnknown:
+      "⚠ 服务器没有报告上下文大小。没有它，Aar 无法压缩长任务——一旦达到服务器的上限，任务就会中断。请在上方的“上下文大小”栏中填写服务器的上下文大小。",
     sessionOptionsOffline: "未连接 – 无法使用对话选项。",
     optionChangeFailed: "无法更改{name}：{error}",
     reconnecting: "正在重新连接…",
@@ -791,6 +812,8 @@ interface EndpointCheck {
   reachable: boolean;
   message: string;
   models: string[];
+  /** Context size the server reports for the model (0 = unknown). */
+  contextWindow?: number;
 }
 
 const LAST_SESSION_KEY = "aar-ui:last-session";
@@ -1024,7 +1047,7 @@ async function preflight(status: (text: string) => void): Promise<boolean> {
     if (customProv) {
       const name = customProv.name || kindName(customProv.kind);
       const toSettings: ErrorAction[] = [{ label: t("toSettings"), primary: true, run: () => void openSettings() }];
-      if (!customProv.apiKey.trim()) {
+      if (!customProv.apiKey.trim() && !keyOptional(customProv.kind, customProv.baseUrl)) {
         addError(t("apiKeyMissing", { name }), "", toSettings);
         mascot.set("error", 5000);
         return false;
@@ -1044,6 +1067,7 @@ async function preflight(status: (text: string) => void): Promise<boolean> {
         addError(t("modelMissing", { model: customProv.model }), t("availableModels", { models: r.models.join(", ") }), toSettings);
         return false;
       }
+      serverContext(r);
       return true;
     }
     // Cloud provider chosen in the settings (not a profile): is the key there and valid?
@@ -1051,7 +1075,7 @@ async function preflight(status: (text: string) => void): Promise<boolean> {
       const name = kindName(s.provider);
       const toSettings: ErrorAction[] = [{ label: t("toSettings"), primary: true, run: () => void openSettings() }];
       const key = s.apiKeys?.[s.provider] ?? "";
-      if (!key.trim()) {
+      if (!key.trim() && !keyOptional(s.provider, s.baseUrl)) {
         addError(t("apiKeyMissing", { name }), "", toSettings);
         mascot.set("error", 5000);
         return false;
@@ -1066,6 +1090,7 @@ async function preflight(status: (text: string) => void): Promise<boolean> {
         addError(t("modelMissing", { model: s.model }), t("availableModels", { models: r.models.join(", ") }), toSettings);
         return false;
       }
+      serverContext(r);
       return true;
     }
     const url = s.baseUrl || profile?.baseUrl;
@@ -1115,6 +1140,14 @@ async function preflight(status: (text: string) => void): Promise<boolean> {
     console.warn("preflight failed", e);
     return true;
   }
+}
+
+/** No size from the settings or the profile: the one the server reports (aar
+ * got it at start as well; its usage updates confirm it later). */
+function serverContext(r: EndpointCheck) {
+  if (ctx.size || !r.contextWindow) return;
+  ctx.size = r.contextWindow;
+  renderContext();
 }
 
 const isLocalUrl = (url: string) => /^(https?:\/\/)?(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(url);
@@ -2456,6 +2489,9 @@ async function openSettings() {
   field("set-config").value = loadedSettings.configPath;
   field("set-baseurl").value = loadedSettings.baseUrl;
   field("set-model").value = loadedSettings.model;
+  field("set-context").value = loadedSettings.contextWindow ? String(loadedSettings.contextWindow) : "";
+  showContextResult(null);
+  void showServerContext();
   apiKeys = { ...(loadedSettings.apiKeys ?? {}) };
   keyKind = "";
   customProviders = (loadedSettings.customProviders ?? []).map((p) => ({ ...p }));
@@ -2672,6 +2708,46 @@ function fillModelList(models: string[]) {
   }
 }
 
+/** Context size typed in the settings (0 = automatic: profile or server). */
+function contextField(): number {
+  const n = Number(field("set-context").value.replace(/[\s.,_']/g, ""));
+  return Number.isInteger(n) && n > 0 ? n : 0;
+}
+
+/** What aar's start asked its own OpenAI-compatible server (`agent_server_context`). */
+interface ServerContextInfo {
+  kind: string;
+  baseUrl: string;
+  model: string;
+  /** Tokens the server reported; 0 = none (aar runs without a size). */
+  size: number;
+}
+
+/** The own server of the shown connection reports no context size. */
+let contextUnknown = false;
+
+/** Server's size as the context field's placeholder; 0 = warn that it is unknown,
+ * null = nothing known (profile, cloud, Ollama: aar knows the size itself). */
+function showContextResult(size: number | null) {
+  field("set-context").placeholder = size ? t("contextAutoValue", { n: size }) : t("contextAuto");
+  contextUnknown = size === 0;
+  renderContextHint();
+}
+
+/** The warning disappears as soon as a size is typed. */
+function renderContextHint() {
+  const el = $("context-hint");
+  el.textContent = t("contextUnknown");
+  el.hidden = !contextUnknown || contextField() > 0;
+}
+
+/** Settings opened: what the running aar's start found out (saving restarts it,
+ * so it belongs to the connection the dialog shows). */
+async function showServerContext() {
+  const info = await invoke<ServerContextInfo | null>("agent_server_context").catch(() => null);
+  showContextResult(info ? info.size : null);
+}
+
 async function testConnection() {
   flushCustomDraft();
   const cp = selectedCustom();
@@ -2689,6 +2765,10 @@ async function testConnection() {
     fillModelList(r.models);
     let text = r.message;
     if (r.reachable && model && r.models.length && !r.models.includes(model)) text += `\n${t("modelNotOnServer", { model })}`;
+    if (r.contextWindow) text += `\n${t("contextFromServer", { n: r.contextWindow })}`;
+    // Own OpenAI-compatible server without a size: aar would run without one.
+    const own = r.reachable && (kind === "openai" || kind === "generic") && field("set-baseurl").value.trim() !== "";
+    showContextResult(r.contextWindow || (own ? 0 : null));
     setHint("test-result", text, r.reachable ? "ok" : "bad");
     return;
   }
@@ -3052,7 +3132,7 @@ async function saveSettings() {
   } else if (cp) {
     const problem = !cp.name
       ? t("customNameRequired")
-      : !cp.apiKey
+      : !cp.apiKey && !keyOptional(cp.kind, cp.baseUrl)
         ? t("apiKeyRequired", { name: cp.name })
         : cp.kind === "generic" && !cp.baseUrl
           ? t("baseUrlRequired")
@@ -3065,7 +3145,7 @@ async function saveSettings() {
     }
   } else if (isCloud(kind)) {
     apiKeys[kind] = field("set-apikey").value.trim();
-    const problem = !apiKeys[kind]
+    const problem = !apiKeys[kind] && !keyOptional(kind, field("set-baseurl").value)
       ? t("apiKeyRequired", { name: kindName(kind) })
       : kind === "generic" && !field("set-baseurl").value.trim()
         ? t("baseUrlRequired")
@@ -3089,6 +3169,7 @@ async function saveSettings() {
     provider: providerSelect.value,
     model: cp ? "" : field("set-model").value.trim(),
     baseUrl: cp ? "" : field("set-baseurl").value.trim(),
+    contextWindow: contextField(),
     configPath: field("set-config").value.trim(),
     desktopControl: field("set-desktop").checked,
     autostart: field("set-autostart").checked,
@@ -3121,7 +3202,7 @@ async function saveSettings() {
     return;
   }
   uiSettings = next;
-  const keys: (keyof Settings)[] = ["agent", "customCommand", "agentCommand", "workingDir", "provider", "model", "baseUrl", "configPath", "desktopControl"];
+  const keys: (keyof Settings)[] = ["agent", "customCommand", "agentCommand", "workingDir", "provider", "model", "baseUrl", "contextWindow", "configPath", "desktopControl"];
   const prevCustom = findCustomProvider(loadedSettings.customProviders, loadedSettings.provider);
   const nextCustom = findCustomProvider(next.customProviders, next.provider);
   const args = (a: string[] | undefined) => (a ?? []).join("\u0000");
@@ -3240,6 +3321,7 @@ $("btn-delete-custom").addEventListener("click", () => {
   field("set-baseurl").value = "";
   field("set-apikey").value = "";
   setHint("test-result", "");
+  showContextResult(null);
   void loadAarConfig("");
 });
 customKindSelect.addEventListener("change", () => {
@@ -3256,12 +3338,15 @@ $("set-agent").addEventListener("change", () => showAgentChoice());
 providerSelect.addEventListener("change", () => {
   flushCustomDraft();
   setHint("test-result", "");
-  // Model and address belong to the previous choice.
+  // Model, address and context size belong to the previous choice.
   field("set-model").value = "";
   field("set-baseurl").value = "";
+  field("set-context").value = "";
+  showContextResult(null);
   fillModelList([]);
   updateConnectionPlaceholders();
 });
+field("set-context").addEventListener("input", () => renderContextHint());
 field("set-config").addEventListener("change", () => void loadAarConfig(providerSelect.value));
 
 document.addEventListener("keydown", (e) => {

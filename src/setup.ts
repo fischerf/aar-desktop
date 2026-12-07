@@ -339,6 +339,12 @@ export function hasModel(models: string[], model: string): boolean {
   return models.some((m) => norm(m) === norm(model));
 }
 
+/** aar's `openai` provider talks to an own server (llama.cpp, vLLM, …) without
+ * a key (aar >= 469b509 sends a placeholder); OpenAI itself and the others need one. */
+export function keyOptional(kind: string, baseUrl: string): boolean {
+  return kind === "openai" && baseUrl.trim() !== "";
+}
+
 export function gb(mb: number): string {
   return `${Math.round(mb / 1024)} GB`;
 }
@@ -795,7 +801,7 @@ export class SetupWizard {
     const apiKey = $<HTMLInputElement>("setup-cloud-apikey").value.trim();
     const baseUrl = $<HTMLInputElement>("setup-cloud-baseurl").value.trim();
     const model = $<HTMLInputElement>("setup-cloud-model").value.trim();
-    if (!apiKey) {
+    if (!apiKey && !keyOptional(kind, baseUrl)) {
       $("setup-error").textContent = t("apiKeyRequired", { name: this.cloudKindName(kind) });
       return;
     }

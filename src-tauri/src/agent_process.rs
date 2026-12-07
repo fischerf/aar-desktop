@@ -32,6 +32,8 @@ pub struct AgentProcess {
     /// own log lines, even when the rolling tail is full.
     stderr_total: Arc<AtomicU64>,
     log: Arc<AgentLog>,
+    /// See `server_context()`.
+    server_context: Mutex<Option<ServerContext>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -391,6 +393,56 @@ fn foreign_launch(app: &AppHandle, settings: &Settings, id: &str) -> Result<(Pat
     Ok((program, settings.custom_args.clone()))
 }
 
+/// What the last aar start asked an own OpenAI-compatible server about its
+/// context size (log line, hint in the settings).
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerContext {
+    pub kind: String,
+    pub base_url: String,
+    pub model: String,
+    /// Tokens the server reported; 0 = it reported none or did not answer in time.
+    pub size: u64,
+}
+
+impl ServerContext {
+    fn log_line(&self) -> String {
+        if self.size > 0 {
+            format!("=== Kontextgröße vom Server ({}, {}): {} Tokens", self.base_url, self.model, self.size)
+        } else {
+            format!(
+                "=== Kontextgröße unbekannt: {} meldet für {} keine (oder antwortete nicht rechtzeitig) – aar startet \
+                 ohne --context-window, kompaktiert lange Aufgaben nicht, sie brechen am Serverlimit ab. \
+                 Abhilfe: ⚙ → Sprachmodell-Verbindung → Kontextgröße eintragen.",
+                self.base_url, self.model
+            )
+        }
+    }
+}
+
+/// No context size set and an own OpenAI-compatible server: take the size the
+/// server reports for the model, so aar shortens long conversations in time
+/// (without a size it never does, and the server rejects them at its limit).
+/// `detect` = `llm_config::detect_context` (replaced in tests).
+fn with_server_context(
+    settings: &Settings,
+    profiles: &[String],
+    detect: impl Fn(&str, &str, &str, &str) -> u64,
+) -> (Settings, Option<ServerContext>) {
+    let mut s = settings.clone();
+    if s.context_window > 0 {
+        return (s, None);
+    }
+    let Some((kind, base_url, model, key)) = s.direct_connection(profiles) else { return (s, None) };
+    if !crate::llm_config::asks_server_context(&kind, &base_url) {
+        return (s, None);
+    }
+    let size = detect(&kind, &base_url, &key, &model);
+    s.context_window = u32::try_from(size).unwrap_or(u32::MAX);
+    let probe = ServerContext { kind, base_url: base_url.trim().to_string(), model, size };
+    (s, Some(probe))
+}
+
 impl AgentProcess {
     /// Start (or restart) the agent. Returns the new generation id.
     pub fn start(&self, app: &AppHandle, settings: &Settings) -> Result<u64, String> {
@@ -400,7 +452,7 @@ impl AgentProcess {
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let cwd = settings.resolved_working_dir(app);
 
-        let (mut cmd, program, shown_args) = match settings.foreign_agent() {
+        let (mut cmd, program, shown_args, probe) = match settings.foreign_agent() {
             Some(id) => {
                 let (program, args) = foreign_launch(app, settings, id)?;
                 let mut cmd = crate::platform::command(&program);
@@ -408,15 +460,22 @@ impl AgentProcess {
                     .env("AAR_LAUNCHED_BY", "aar-ui")
                     // npm adapters fetch over HTTPS (company proxies with their own CA).
                     .env("NODE_USE_SYSTEM_CA", "1");
-                (cmd, program, args)
+                (cmd, program, args, None)
             }
             None => {
                 let (program, prefix) = resolve_agent(app, &settings.agent_command)?;
-                let cmd = Self::aar_command(app, settings, &program, &prefix);
+                let profiles: Vec<String> = crate::llm_config::read_aar_config(&settings.aar_config_file(app))
+                    .profiles
+                    .into_iter()
+                    .map(|p| p.key)
+                    .collect();
+                let (settings, probe) = with_server_context(settings, &profiles, crate::llm_config::detect_context);
+                let cmd = Self::aar_command(app, &settings, &program, &prefix, &profiles);
                 let shown = prefix.iter().chain(settings.effective_args().iter()).cloned().collect();
-                (cmd, program, shown)
+                (cmd, program, shown, probe)
             }
         };
+        *self.server_context.lock().unwrap() = probe.clone();
         cmd.current_dir(&cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         #[cfg(windows)]
         {
@@ -435,11 +494,26 @@ impl AgentProcess {
             shown_args.join(" "),
             cwd.display()
         ));
+        if let Some(probe) = &probe {
+            self.log.line(&probe.log_line());
+        }
         self.spawn(app, cmd, &program, generation)
     }
 
+    /// Context size the last aar start got from an own OpenAI-compatible server
+    /// (None = not asked: size set, profile, cloud, Ollama or another agent).
+    pub fn server_context(&self) -> Option<ServerContext> {
+        self.server_context.lock().unwrap().clone()
+    }
+
     /// aar with the widget's flags and environment (provider, rules, extensions).
-    fn aar_command(app: &AppHandle, settings: &Settings, program: &Path, prefix: &[String]) -> std::process::Command {
+    fn aar_command(
+        app: &AppHandle,
+        settings: &Settings,
+        program: &Path,
+        prefix: &[String],
+        profiles: &[String],
+    ) -> std::process::Command {
         let bundled = prefix.first().map(String::as_str) == Some("-m");
         let mut cmd = crate::platform::command(program);
         cmd.args(prefix).args(settings.effective_args());
@@ -455,12 +529,7 @@ impl AgentProcess {
             .env("AAR_DISABLED_EXTENSIONS", settings.disabled_extensions.join(","));
 
         // Cloud provider chosen in the settings: its API key (aar reads it from the environment).
-        let profiles: Vec<String> = crate::llm_config::read_aar_config(&settings.aar_config_file(app))
-            .profiles
-            .into_iter()
-            .map(|p| p.key)
-            .collect();
-        if let Some((var, key)) = settings.api_key_env(&profiles) {
+        if let Some((var, key)) = settings.api_key_env(profiles) {
             cmd.env(var, key);
         }
         // Desktop rules (who Aar is for office users, the user's folders) instead of
@@ -622,6 +691,66 @@ fn lines_since(tail: &VecDeque<String>, total: u64, mark: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn engine_settings() -> Settings {
+        Settings {
+            provider: "openai".into(),
+            base_url: "http://127.0.0.1:8085/v1".into(),
+            model: "qwen4-35b-a3b".into(),
+            ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn server_context_goes_on_the_command_line() {
+        let asked = std::cell::RefCell::new(vec![]);
+        let detect = |kind: &str, url: &str, _key: &str, model: &str| {
+            asked.borrow_mut().push(format!("{kind} {url} {model}"));
+            65536
+        };
+        let (s, probe) = with_server_context(&engine_settings(), &["qwen4-engine".into()], detect);
+        assert_eq!(*asked.borrow(), ["openai http://127.0.0.1:8085/v1 qwen4-35b-a3b"]);
+        let args = s.effective_args();
+        let at = args.iter().position(|a| a == "--context-window").expect("--context-window");
+        assert_eq!(args[at + 1], "65536");
+        let probe = probe.unwrap();
+        assert_eq!(probe.size, 65536);
+        assert!(probe.log_line().contains("65536"), "{}", probe.log_line());
+
+        // The size typed in the settings wins; the server is not asked.
+        let typed = Settings { context_window: 32768, ..engine_settings() };
+        let (s, probe) = with_server_context(&typed, &[], |_: &str, _: &str, _: &str, _: &str| panic!("asked"));
+        assert!(probe.is_none());
+        assert!(s.effective_args().windows(2).any(|w| w == ["--context-window", "32768"]));
+    }
+
+    #[test]
+    fn unknown_server_context_is_logged_and_kept_for_the_settings() {
+        let (s, probe) = with_server_context(&engine_settings(), &[], |_: &str, _: &str, _: &str, _: &str| 0);
+        assert!(!s.effective_args().iter().any(|a| a == "--context-window"));
+        let probe = probe.expect("asked the server");
+        assert_eq!(probe.size, 0);
+        assert_eq!(probe.base_url, "http://127.0.0.1:8085/v1");
+        let line = probe.log_line();
+        assert!(line.contains("http://127.0.0.1:8085/v1") && line.contains("Kontextgröße eintragen"), "{line}");
+        let json = serde_json::to_value(&probe).unwrap();
+        assert_eq!(json["baseUrl"], "http://127.0.0.1:8085/v1");
+        assert_eq!(json["size"], 0);
+    }
+
+    #[test]
+    fn server_context_only_for_own_openai_compatible_servers() {
+        let never = |_: &str, _: &str, _: &str, _: &str| -> u64 { panic!("asked") };
+        // A profile of the aar config brings its own size.
+        let profile = Settings { provider: "qwen4-engine".into(), ..Settings::default() };
+        assert!(with_server_context(&profile, &["qwen4-engine".into()], never).1.is_none());
+        // Ollama, OpenAI's own service, the config's default profile.
+        let ollama = Settings { provider: "ollama".into(), base_url: "http://localhost:11434".into(), ..Settings::default() };
+        assert!(with_server_context(&ollama, &[], never).1.is_none());
+        let cloud = Settings { provider: "openai".into(), ..Settings::default() };
+        assert!(with_server_context(&cloud, &[], never).1.is_none());
+        assert!(with_server_context(&Settings::default(), &[], never).1.is_none());
+    }
 
     #[test]
     fn stderr_since_a_mark_even_with_a_full_tail() {
