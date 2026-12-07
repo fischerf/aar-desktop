@@ -10,6 +10,10 @@ Earlier versions: see the [GitHub releases](https://github.com/fischerf/aar-desk
 
 ## [Unreleased]
 
+---
+
+## [0.1.9] - 2026-12-07
+
 ### Added
 - **Context size of an own server in the settings** — ⚙ → Language model connection → Context size shows the size
   the server reported at the agent's start as the field's placeholder ("automatic – from the server: 65536"). When
@@ -29,7 +33,7 @@ Earlier versions: see the [GitHub releases](https://github.com/fischerf/aar-desk
 - **No API key for an own server with OpenAI** — with the provider OpenAI and an own server address (llama.cpp,
   vLLM, …), saving, the start check, the setup assistant and *Test* no longer ask for a key (aar sends a
   placeholder). OpenAI's own service and the other providers still need one.
-- **Bundled aar 0.5.2.dev0** (develop 469b509): compaction starts when the real context is full, and a
+- **Bundled aar 0.5.2** ([release notes](https://github.com/fischerf/aar/releases/tag/v0.5.2)): compaction starts when the real context is full, and a
   "prompt too long" from the server compacts and repeats the step; `openai`/`generic` read the model's reasoning
   without profile settings and send it back with the history (keeps the server's KV cache valid); `aar acp` without
   a config file turns on streaming and, with a known context size, summarize compaction and
