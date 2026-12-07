@@ -464,6 +464,41 @@ def run_context(hwnd: int) -> dict:
     return {"task": "context", "ok": ok, "detail": detail}
 
 
+def run_server_ctx(hwnd: int) -> dict:
+    """Own OpenAI-compatible server without a context size in the settings: aar
+    starts with the size the server reports (aar.log) and the settings show it
+    in the context field ("automatisch – vom Server: N") without a warning."""
+    log_file = Path(os.environ["LOCALAPPDATA"]) / "de.aar.ui" / "logs" / "aar.log"
+    text = log_file.read_text(encoding="utf-8", errors="replace") if log_file.is_file() else ""
+    starts = [line for line in text.splitlines() if "Agent starten" in line]
+    start = starts[-1] if starts else ""
+    m = re.search(r"--context-window (\d+)", start)
+    size = int(m.group(1)) if m else 0
+    noted = [line for line in text.splitlines() if "Kontextgröße" in line]
+    root = auto.ControlFromHandle(hwnd)
+    press(wait_for(lambda: button(root, "Einstellungen"), 10, "the settings button"))
+    field = wait_for(lambda: next(iter(find_all(root, lambda c: c.AutomationId == "set-context")), None),
+                     10, "the context size field")
+    try:
+        field.GetScrollItemPattern().ScrollIntoView()
+    except Exception:  # noqa: BLE001
+        pass
+    time.sleep(1)
+    # WebView2 exposes an input's placeholder as its HelpText (Name = the label).
+    shown = " | ".join(filter(None, [field.Name, field.HelpText]))
+    warning = next(iter(find_all(root, lambda c: c.AutomationId == "context-hint")), None)
+    warned = bool(warning and not warning.IsOffscreen and "Kontextgröße" in (warning.Name or ""))
+    shot(hwnd, "widget-settings-context.png")
+    cancel = by_id(root, "btn-settings-cancel")
+    if cancel:
+        press(cancel)
+    ok = size > 0 and f"{size}" in shown and not warned
+    detail = (f"start={start[-160:]!r} size={size} log={noted[-1][:160] if noted else ''!r} "
+              f"field={shown!r} warning={warned}")
+    log(f"[server-ctx] {'PASS' if ok else 'FAIL'} {detail}")
+    return {"task": "server-ctx", "ok": ok, "detail": detail}
+
+
 def run_diag(hwnd: int) -> dict:
     """Settings -> Fehlersuche: both links open Explorer at the right place, log has content."""
     root = auto.ControlFromHandle(hwnd)
@@ -553,6 +588,8 @@ def main() -> int:
                 results.append(run_diag(hwnd))
             elif name == "context":
                 results.append(run_context(hwnd))
+            elif name == "server-ctx":
+                results.append(run_server_ctx(hwnd))
             else:
                 results.append(run(hwnd, name, TASKS[name]))
         except Exception as e:  # noqa: BLE001
