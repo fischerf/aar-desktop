@@ -432,7 +432,9 @@
           if (args.apiKey === "sk-bad")
             return { reachable: false, message: "Der API-Schlüssel wurde abgelehnt. Bitte prüfe ihn.", models: [] };
           if (args.kind === "generic")
-            return { reachable: true, message: "Verbunden – der Schlüssel funktioniert (1 Modelle).", models: ["qwen4-35b-a3b"], contextWindow: 65536 };
+            // :8086 = a server that does not report its context size.
+            return { reachable: true, message: "Verbunden – der Schlüssel funktioniert (1 Modelle).", models: ["qwen4-35b-a3b"],
+              contextWindow: args.baseUrl.includes(":8086") ? 0 : 65536 };
           if (args.kind === "gemini" && args.baseUrl)
             return { reachable: true, message: "Verbunden – der Schlüssel funktioniert.", models: [] };
           return { reachable: true, message: "Verbunden – der Schlüssel funktioniert (2 Modelle).", models: ["claude-sonnet-4-6", "claude-haiku-4-5"] };
@@ -447,6 +449,9 @@
           return stderr.split("\n").length - 1;
         case "agent_stderr_since":
           return stderr.split("\n").slice(args.mark, -1).join("\n");
+        case "agent_server_context":
+          // What Rust's agent start found out (null = not asked).
+          return window.__shim.serverContext ?? null;
         case "desktop_gate_new": {
           const token = `gate-${++gateCount}`;
           window.__shim.gates[token] = { enabled: false, browser: false };

@@ -41,7 +41,9 @@ aar-desktop.exe (Tauri 2)                          aar (bundled runtime, Python 
   size), the aar profile (`context_window` or `extra.num_ctx`) or – for an own OpenAI-compatible server – the size
   the server reports (`/models`: `max_model_len`, `context_length`, …; llama.cpp `/props`, LM Studio
   `/api/v0/models`), which is also passed to aar as `--context-window` at start. The usage comes from ACP
-  `usage_update` messages.
+  `usage_update` messages. What the start found out is logged (`aar.log`) and kept for the settings
+  (`agent_server_context`): the context field shows "automatic – from the server: N", or a warning when the server
+  reports nothing (aar then runs without a window: no compaction, long tasks stop at the server's limit).
 - **OpenAI-compatible servers**: aar's `generic` provider posts to the address as is, so the widget turns a base
   address ending in `/v1` into `…/v1/chat/completions` (`llm_config::agent_base_url`; the `openai` type gets it
   without `/chat/completions`). *Test* posts a one-token request to that endpoint, not just the model list.

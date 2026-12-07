@@ -465,10 +465,22 @@ fn fetch_models(agent: &ureq::Agent, kind: &str, base_url: &str, key: &str) -> R
     }
 }
 
+/// aar's `openai` provider talks to an own server without a key (aar >= 469b509
+/// sends a placeholder); OpenAI itself and the other providers need one.
+pub fn key_optional(kind: &str, base_url: &str) -> bool {
+    kind.trim() == "openai" && !base_url.trim().is_empty()
+}
+
+/// Connections whose context size the widget asks the server for: an own
+/// OpenAI-compatible server (aar knows the size of cloud models and Ollama's).
+pub fn asks_server_context(kind: &str, base_url: &str) -> bool {
+    matches!(kind.trim(), "openai" | "generic") && !base_url.trim().is_empty()
+}
+
 /// Context size an OpenAI-compatible server (own address) reports for `model`
 /// (0 = unknown). For aar's start when no size is set; short timeouts.
 pub fn detect_context(kind: &str, base_url: &str, key: &str, model: &str) -> u64 {
-    if !matches!(kind.trim(), "openai" | "generic") || base_url.trim().is_empty() {
+    if !asks_server_context(kind, base_url) {
         return 0;
     }
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(4)).build();
@@ -505,7 +517,7 @@ fn model_ids(json: &Value) -> Vec<String> {
 pub fn check_provider(kind: &str, base_url: &str, key: &str, model: &str) -> EndpointCheck {
     let fail = |m: String| EndpointCheck { reachable: false, message: m, ..Default::default() };
     let key = key.trim();
-    if key.is_empty() {
+    if key.is_empty() && !key_optional(kind, base_url) {
         return fail(tr("Bitte den API-Schlüssel eintragen.", "Please enter the API key.", "请填写 API 密钥。").into());
     }
     if kind == "generic" && base_url.trim().is_empty() {
@@ -530,6 +542,14 @@ pub fn check_provider(kind: &str, base_url: &str, key: &str, model: &str) -> End
     }
     let Some(json) = json else { return connected_ok(vec![]) };
     let mut result = connected_ok(model_ids(&json));
+    if key.is_empty() {
+        result.message = trf!(
+            "Verbunden – ohne API-Schlüssel ({} Modelle).",
+            "Connected – without an API key ({} models).",
+            "已连接 – 无需 API 密钥（{} 个模型）。",
+            result.models.len()
+        );
+    }
     result.context_window = list_context(&json, model);
     if result.context_window == 0 && !base_url.trim().is_empty() && matches!(kind, "openai" | "generic") {
         let quick = ureq::AgentBuilder::new().timeout(Duration::from_secs(4)).build();
@@ -656,6 +676,69 @@ mod tests {
         assert_eq!(origin("no-scheme"), None);
         assert_eq!(detect_context("ollama", "http://localhost:11434", "", "m"), 0);
         assert_eq!(detect_context("generic", "", "k", "m"), 0);
+    }
+
+    /// Local HTTP server answering GET `path` with the JSON of `routes` (404
+    /// otherwise). Returns its address `http://127.0.0.1:<port>`.
+    fn fake_server(routes: &'static [(&'static str, &'static str)]) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut req = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => req.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let text = String::from_utf8_lossy(&req);
+                let path = text.split_whitespace().nth(1).unwrap_or_default().to_string();
+                let (status, body) = match routes.iter().find(|(p, _)| *p == path) {
+                    Some((_, body)) => ("200 OK", *body),
+                    None => ("404 Not Found", "{}"),
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        addr
+    }
+
+    #[test]
+    fn detects_context_from_the_server() {
+        // vLLM-like engine: the size is in the model list.
+        let engine = fake_server(&[(
+            "/v1/models",
+            r#"{"object":"list","data":[{"id":"qwen4-35b-a3b","object":"model","max_model_len":65536}]}"#,
+        )]);
+        assert_eq!(detect_context("openai", &format!("{engine}/v1"), "", "qwen4-35b-a3b"), 65536);
+        assert_eq!(detect_context("generic", &format!("{engine}/v1/chat/completions"), "", "qwen4-35b-a3b"), 65536);
+        // An own server needs no key with `openai` (aar sends a placeholder).
+        let r = check_provider("openai", &format!("{engine}/v1"), "", "qwen4-35b-a3b");
+        assert!(r.reachable, "{}", r.message);
+        assert_eq!((r.models.as_slice(), r.context_window), (&["qwen4-35b-a3b".to_string()][..], 65536));
+        assert!(!check_provider("openai", "", "", "gpt").reachable, "OpenAI itself needs the key");
+        assert!(!check_provider("generic", &format!("{engine}/v1"), "", "m").reachable, "generic keeps the key");
+        assert!(key_optional("openai", "http://127.0.0.1:8085/v1") && !key_optional("openai", "") && !key_optional("anthropic", "http://x"));
+        // llama.cpp: no size in the list, but /props has the slot size.
+        let llama = fake_server(&[
+            ("/v1/models", r#"{"data":[{"id":"m","object":"model"}]}"#),
+            ("/props", r#"{"default_generation_settings":{"n_ctx":65536}}"#),
+        ]);
+        assert_eq!(detect_context("openai", &format!("{llama}/v1"), "", "m"), 65536);
+        // A server that reports nothing, and one that is not there: 0.
+        let silent = fake_server(&[("/v1/models", r#"{"data":[{"id":"m"}]}"#)]);
+        assert_eq!(detect_context("openai", &format!("{silent}/v1"), "", "m"), 0);
+        assert_eq!(detect_context("openai", "http://127.0.0.1:1/v1", "", "m"), 0);
+        assert!(asks_server_context("openai", "http://h/v1"));
+        assert!(!asks_server_context("openai", " "), "OpenAI's own service: aar knows its models");
+        assert!(!asks_server_context("ollama", "http://localhost:11434"));
     }
 
     #[test]

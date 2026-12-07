@@ -340,6 +340,13 @@ fn agent_stderr_since(proc_: State<AgentProcess>, mark: u64) -> String {
     proc_.stderr_since(mark)
 }
 
+/// Context size the running aar got from its own OpenAI-compatible server
+/// (settings: "from the server: N" or the hint that none is known).
+#[tauri::command]
+fn agent_server_context(proc_: State<AgentProcess>) -> Option<agent_process::ServerContext> {
+    proc_.server_context()
+}
+
 /// MCP servers to pass to the agent with each session: the bundled Windows
 /// desktop server (unless switched off in the settings) plus the servers added
 /// under Settings → Tools.
@@ -1207,6 +1214,7 @@ pub fn run() {
             agent_stderr,
             agent_stderr_mark,
             agent_stderr_since,
+            agent_server_context,
             agent_working_dir,
             agent_mcp_servers,
             diagnostic_paths,

@@ -426,18 +426,32 @@ async function run(colorScheme) {
   await page.waitForFunction(() => (window.__shim.providerChecks ?? []).length >= 3);
   await page.waitForTimeout(200);
   check(await page.locator(".msg.error", { hasText: "Anthropic" }).count() === 0, "preflight checks the key, no warning");
+  // aar's start asked its server and got no context size (Rust: agent_server_context).
+  await page.evaluate(() => (window.__shim.serverContext = { kind: "openai", baseUrl: "http://127.0.0.1:8086/v1", model: "m", size: 0 }));
   await page.click("#btn-settings");
   await page.waitForSelector("#settings:not([hidden])");
   check((await page.inputValue("#set-provider")) === "anthropic" && (await page.inputValue("#set-apikey")) === "sk-test",
     "settings reopen with provider and key");
+  await page.waitForSelector("#context-hint:not([hidden])");
+  check((await page.innerText("#context-hint")).includes("Kontextgröße"), "settings warn: the server reports no context size");
+  await page.fill("#set-context", "65536");
+  check(await page.isHidden("#context-hint"), "typing a size removes the warning");
+  await page.fill("#set-context", "");
+  check(await page.isVisible("#context-hint"), "warning is back when the field is empty again");
+  await page.evaluate(() => (window.__shim.serverContext = null));
 
   // Own OpenAI-compatible server: "Test" shows the context size it reports.
   await page.selectOption("#set-provider", "generic");
+  check(await page.isHidden("#context-hint"), "another provider: no stale warning");
   await page.fill("#set-apikey", "0");
+  await page.fill("#set-baseurl", "http://127.0.0.1:8086/v1");
+  await page.click("#btn-test");
+  await page.waitForSelector("#test-result.ok");
+  check(await page.isVisible("#context-hint"), "test of a server without context size warns");
   await page.fill("#set-baseurl", "http://127.0.0.1:8085/v1");
   await page.fill("#set-context", "4096");
   await page.click("#btn-test");
-  await page.waitForSelector("#test-result.ok");
+  await page.waitForFunction(() => document.getElementById("context-hint").hidden);
   check((await page.innerText("#test-result")).includes("65536"), "test shows the server's context size");
   check((await page.getAttribute("#set-context", "placeholder")).includes("65536"), "context field offers the server's size");
 
@@ -467,8 +481,13 @@ async function run(colorScheme) {
   await page.screenshot({ path: `${OUT}/preflight-${colorScheme}.png` });
 
   // Reachable server but the profile's model is not installed.
+  // (First: the size aar's start got from its server is the context field's placeholder.)
+  await page.evaluate(() => (window.__shim.serverContext = { kind: "openai", baseUrl: "http://127.0.0.1:8085/v1", model: "m", size: 65536 }));
   await page.click("#btn-settings");
   await page.waitForSelector("#settings:not([hidden])");
+  await page.waitForFunction(() => document.getElementById("set-context").placeholder.includes("vom Server: 65536"));
+  check(await page.isHidden("#context-hint"), "settings show the server's context size, no warning");
+  await page.evaluate(() => (window.__shim.serverContext = null));
   await page.selectOption("#set-provider", "gemma");
   await page.click("#btn-settings-save");
   await page.waitForFunction(() => window.__shim.starts.at(-1).provider === "gemma");
