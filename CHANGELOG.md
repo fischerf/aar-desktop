@@ -12,6 +12,22 @@ Earlier versions: see the [GitHub releases](https://github.com/fischerf/aar-desk
 
 ---
 
+## [0.1.10] - 2026-12-08
+
+### Fixed
+- **Own OpenAI-compatible server with `read_timeout`** — with a profile of type `openai` that sets
+  `extra.read_timeout` (e.g. `null` for slow local models), every prompt failed with
+  `TypeError: Invalid timeout` in `aar.log`: the bundled openai 3.x runs on `httpx2` and rejected the timeout aar
+  passed. Fixed in the bundled aar 0.5.3.
+
+### Changed
+- **Bundled aar 0.5.3** ([release notes](https://github.com/fischerf/aar/releases/tag/v0.5.3)): the `read_timeout`
+  fix above; `httpx2` request lines stay out of the log; upper bounds for the provider SDKs (`openai<4`,
+  `anthropic<3`, `google-genai<4`), so a new major version only reaches the bundled runtime after it has been
+  tested.
+
+---
+
 ## [0.1.9] - 2026-12-07
 
 ### Added
