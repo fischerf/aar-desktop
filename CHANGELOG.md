@@ -10,6 +10,10 @@ Earlier versions: see the [GitHub releases](https://github.com/fischerf/aar-desk
 
 ## [Unreleased]
 
+---
+
+## [0.1.11] - 2026-12-12
+
 ### Security
 - **Safety profile for aar** — the widget starts aar with `AAR_SAFETY_PROFILE=desktop` (aar ≥ 0.5.4): whatever
   `~/.aar/config.json` (shared with the aar command line) says, Aar Desktop uses no sandbox that changes Windows
@@ -31,6 +35,10 @@ Earlier versions: see the [GitHub releases](https://github.com/fischerf/aar-desk
   originals stay for the aar command line). aar's file tools keep access to Desktop, Documents, Downloads, Pictures
   and the photo folders (`AAR_EXTRA_ALLOWED_PATHS`, aar ≥ 0.5.4), no longer to the rest of the user folder
   (AppData, dotfiles).
+- **Bundled aar 0.5.4** ([release notes](https://github.com/fischerf/aar/releases/tag/v0.5.4)): the `windows`
+  sandbox never labels the home folder again and asks before it labels a folder; PowerShell commands that change
+  permissions, ask for administrator rights or write to `HKLM` are blocked; safety profile `desktop` and
+  `AAR_EXTRA_ALLOWED_PATHS` for the widget.
 
 ---
 
