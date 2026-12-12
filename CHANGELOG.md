@@ -12,6 +12,18 @@ Earlier versions: see the [GitHub releases](https://github.com/fischerf/aar-desk
 
 ---
 
+## [0.1.12] - 2026-12-12
+
+### Security
+- **Bundled aar 0.5.5** ([release notes](https://github.com/fischerf/aar/releases/tag/v0.5.5)): follow-up for
+  aar's `windows` sandbox, which Aar Desktop only uses with *Use the safety settings of the aar configuration*.
+  Another name for the home folder (junction, link, `subst` drive, short name) is recognised and refused; existing
+  folders inside `Windows`, `Program Files`, `ProgramData` and `AppData` are never given the *Low integrity* label;
+  a sandbox folder an older aar had labelled is used as it is (and listed under ⚙ → General → Troubleshooting)
+  instead of being refused.
+
+---
+
 ## [0.1.11] - 2026-12-12
 
 ### Security
