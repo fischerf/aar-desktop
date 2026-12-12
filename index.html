@@ -130,6 +130,13 @@
               <label><span data-i18n="configFile"></span> <small data-i18n="configFileDefault"></small>
                 <input id="set-config" spellcheck="false" />
               </label>
+              <p class="hint" id="config-shared"></p>
+              <p class="notice warn" id="config-safety" hidden></p>
+              <label class="check">
+                <input type="checkbox" id="set-config-safety" />
+                <span id="config-safety-label"></span>
+              </label>
+              <p class="hint" id="config-safety-hint"></p>
               <label><span data-i18n="agentProgram"></span>
                 <input id="set-command" spellcheck="false" data-i18n-placeholder="agentProgramAuto" />
               </label>
@@ -162,6 +169,8 @@
               <button id="btn-rollback" class="link" type="button" data-tip-pos="right"></button>
             </p>
             <div id="rollback-box" class="update-box" hidden></div>
+            <!-- Texts from safety.ts: folders whose Windows permissions aar lowered. -->
+            <div id="integrity-box" class="integrity-box win-only" hidden></div>
             <p class="hint" id="diag-paths"></p>
             <p class="hint bad" id="diag-error"></p>
             <p class="version">

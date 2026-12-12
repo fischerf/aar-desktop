@@ -23,6 +23,7 @@ import { Grants, isRisky, permText, renderGrantList, toolLabel } from "./permiss
 import { HistoryView } from "./history";
 import { DesktopControl } from "./desktop";
 import { Updates } from "./updates";
+import { Safety } from "./safety";
 import { isWindows, loadPlatform } from "./platform";
 import {
   agentName,
@@ -59,6 +60,8 @@ interface Settings {
   baseUrl: string;
   configPath: string;
   desktopControl: boolean;
+  /** Experts: the aar config's own safety settings apply (no desktop safety profile). */
+  configSafety?: boolean;
   /** Start with Windows (HKCU Run key). */
   autostart: boolean;
   /** Tokens for the model (aar --context-window); 0 = profile / Ollama default. */
@@ -125,7 +128,7 @@ const t = strings({
     arguments: "Argumente",
     argumentsHint: "(ACP-Modus, normalerweise „acp“)",
     workingDir: "Arbeitsordner",
-    workingDirDefault: "(leer = Benutzerordner)",
+    workingDirDefault: "(leer = Dokumente\\Aar)",
     hotkey: "Tastenkürzel",
     troubleshooting: "Fehlersuche",
     showSessions: "Gesprächsverläufe anzeigen",
@@ -360,7 +363,7 @@ const t = strings({
     arguments: "Arguments",
     argumentsHint: "(ACP mode, normally “acp”)",
     workingDir: "Working folder",
-    workingDirDefault: "(empty = user folder)",
+    workingDirDefault: "(empty = Documents\\Aar)",
     hotkey: "Keyboard shortcut",
     troubleshooting: "Troubleshooting",
     showSessions: "Show conversation history",
@@ -594,7 +597,7 @@ const t = strings({
     arguments: "参数",
     argumentsHint: "（ACP 模式，通常为“acp”）",
     workingDir: "工作文件夹",
-    workingDirDefault: "（留空 = 用户文件夹）",
+    workingDirDefault: "（留空 = 文档\\Aar）",
     hotkey: "快捷键",
     troubleshooting: "故障排查",
     showSessions: "显示对话记录",
@@ -806,6 +809,8 @@ interface AarConfigInfo {
   defaultInline: AarProfile | null;
   profiles: AarProfile[];
   contextWindow: number;
+  /** Safety settings of the shared config that the desktop profile overrides. */
+  safetyOverrides: string[];
 }
 
 interface EndpointCheck {
@@ -2498,6 +2503,7 @@ async function openSettings() {
   activeCustomId = "";
   fillCustomKinds("gemini");
   field("set-desktop").checked = loadedSettings.desktopControl;
+  field("set-config-safety").checked = loadedSettings.configSafety === true;
   field("set-autostart").checked = loadedSettings.autostart;
   field("set-update-check").checked = loadedSettings.updateCheck !== false;
   updates.open();
@@ -2508,6 +2514,7 @@ async function openSettings() {
   photos.open(loadedSettings);
   renderSessionOptions();
   void showDiagnosticPaths();
+  void safety.fillSettings($("integrity-box"));
   void showVersion();
   await loadAarConfig(loadedSettings.provider);
   // Extensions are aar's: hidden while another agent answers.
@@ -2625,6 +2632,7 @@ async function loadAarConfig(selected: string) {
   }
   providerSelect.value = selected;
   setHint("config-hint", aarConfig.error ?? "", aarConfig.error ? "bad" : "");
+  safety.settingsNotice(aarConfig, field("set-config-safety").checked);
   updateConnectionPlaceholders();
 }
 
@@ -2983,6 +2991,24 @@ const desktop = new DesktopControl({
   error: (text) => addError(text),
 });
 
+/** Lowered folder permissions and ignored CLI safety settings: cards after the start. */
+const safety = new Safety({
+  addCard(card) {
+    finishStreaming();
+    messages.appendChild(card);
+    scrollDown(true);
+    if (!expanded) badge.hidden = false;
+  },
+});
+
+/** After the start: folders with a Low label (Windows), CLI safety settings aar ignores here. */
+async function startSafetyChecks() {
+  await safety.checkIntegrity();
+  if (isForeignAgent(uiSettings?.agent ?? "")) return;
+  const info = await invoke<AarConfigInfo>("aar_config_info", { configPath: null }).catch(() => null);
+  if (info && !uiSettings?.configSafety) safety.warnConfig(info, !uiSettings?.agentCommand);
+}
+
 /** New versions: card after the start, switch + rollback in the settings. */
 const updates = new Updates({
   addCard(card) {
@@ -3172,6 +3198,7 @@ async function saveSettings() {
     contextWindow: contextField(),
     configPath: field("set-config").value.trim(),
     desktopControl: field("set-desktop").checked,
+    configSafety: field("set-config-safety").checked,
     autostart: field("set-autostart").checked,
     updateCheck: field("set-update-check").checked,
     language: $<HTMLSelectElement>("set-language").value,
@@ -3202,7 +3229,7 @@ async function saveSettings() {
     return;
   }
   uiSettings = next;
-  const keys: (keyof Settings)[] = ["agent", "customCommand", "agentCommand", "workingDir", "provider", "model", "baseUrl", "contextWindow", "configPath", "desktopControl"];
+  const keys: (keyof Settings)[] = ["agent", "customCommand", "agentCommand", "workingDir", "provider", "model", "baseUrl", "contextWindow", "configPath", "desktopControl", "configSafety"];
   const prevCustom = findCustomProvider(loadedSettings.customProviders, loadedSettings.provider);
   const nextCustom = findCustomProvider(next.customProviders, next.provider);
   const args = (a: string[] | undefined) => (a ?? []).join("\u0000");
@@ -3348,6 +3375,7 @@ providerSelect.addEventListener("change", () => {
 });
 field("set-context").addEventListener("input", () => renderContextHint());
 field("set-config").addEventListener("change", () => void loadAarConfig(providerSelect.value));
+field("set-config-safety").addEventListener("change", () => safety.settingsNotice(aarConfig, field("set-config-safety").checked));
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
@@ -3393,4 +3421,6 @@ void loadPlatform()
   .finally(() => {
     void connect();
     updates.autoCheck();
+    // UI test: shorter.
+    setTimeout(() => void startSafetyChecks(), (globalThis as { __aarSafetyDelay?: number }).__aarSafetyDelay ?? 3000);
   });

@@ -64,7 +64,7 @@ chat bubble, text from pages and documents is data (not a task), when the user's
 operate programs (Edge, Paint, …) is only in the desktop server's MCP `instructions`, which arrive with the full
 server after 🖱 – one place, no second copy that drifts. `rules.rs` fills it in at every agent start and writes
 it to `%LOCALAPPDATA%\de.aar.ui\rules\desktop.md`; a user's own `%APPDATA%\de.aar.ui\rules.md` is added after it.
-Skills (`~/.aar/skills`) and project rules in the working folder (`~\.agent\rules.md`) still apply – nothing
+Skills (`~/.aar/skills`) and project rules in the working folder (`Documents\Aar\.agent\rules.md`) still apply – nothing
 there by default.
 
 ### Language model providers

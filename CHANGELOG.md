@@ -12,6 +12,36 @@ Earlier versions: see the [GitHub releases](https://github.com/fischerf/aar-desk
 
 ---
 
+## [0.1.11] - 2026-12-12
+
+### Security
+- **Safety profile for aar** — the widget starts aar with `AAR_SAFETY_PROFILE=desktop` (aar ≥ 0.5.4): whatever
+  `~/.aar/config.json` (shared with the aar command line) says, Aar Desktop uses no sandbox that changes Windows
+  folder permissions, always asks before writing files or running commands, and keeps aar's built-in block lists.
+  If the config contains such settings, a card in the chat and a notice under ⚙ → Language model connection →
+  Advanced say which ones are ignored. Experts can let the config's safety settings apply there
+  (*Use the safety settings of the aar configuration*).
+- **Repair lowered folder permissions** — older aar versions with the `windows` sandbox gave the working folder –
+  for the widget the home folder – a Windows *Low integrity* label; programs started from there ran restricted and
+  installers failed. At start the widget checks the home and working folder and offers *Repair*. Folders aar
+  recorded as its sandbox workspaces are listed under ⚙ → General → Troubleshooting with *Reset*. Aar only touches
+  folders it can have changed itself. Also `aar-desktop.exe --repair-integrity <json>`; `--diagnose` reports them.
+- aar's question before its `windows` sandbox lowers the permissions of a folder counts as risky: it can only be
+  allowed once or for one conversation, never “always”.
+
+### Changed
+- **Own working folder `Documents\Aar`** (when none is set) instead of the home folder: the agent's own files
+  (conversations, `.agent`) stay out of the profile. Conversations of earlier versions are copied there once (the
+  originals stay for the aar command line). aar's file tools keep access to Desktop, Documents, Downloads, Pictures
+  and the photo folders (`AAR_EXTRA_ALLOWED_PATHS`, aar ≥ 0.5.4), no longer to the rest of the user folder
+  (AppData, dotfiles).
+- **Bundled aar 0.5.4** ([release notes](https://github.com/fischerf/aar/releases/tag/v0.5.4)): the `windows`
+  sandbox never labels the home folder again and asks before it labels a folder; PowerShell commands that change
+  permissions, ask for administrator rights or write to `HKLM` are blocked; safety profile `desktop` and
+  `AAR_EXTRA_ALLOWED_PATHS` for the widget.
+
+---
+
 ## [0.1.10] - 2026-12-08
 
 ### Fixed

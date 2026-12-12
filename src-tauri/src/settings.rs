@@ -37,6 +37,9 @@ pub struct Settings {
     pub config_path: String,
     /// Let aar operate Windows programs (bundled Windows desktop MCP server).
     pub desktop_control: bool,
+    /// Experts: the safety settings of the aar config apply as they are (no
+    /// `AAR_SAFETY_PROFILE=desktop`: own sandbox mode, approvals, deny lists).
+    pub config_safety: bool,
     /// Start the widget when the user signs in to Windows (HKCU Run key).
     pub autostart: bool,
     /// Model context size in tokens -> `--context-window` (aar sends it to
@@ -94,6 +97,7 @@ impl Default for Settings {
             base_url: String::new(),
             config_path: String::new(),
             desktop_control: true,
+            config_safety: false,
             autostart: true,
             context_window: 0,
             language: String::new(),
@@ -379,14 +383,19 @@ impl Settings {
     /// Where aar stores the conversations: `session_dir` from the aar config
     /// (default `.agent/sessions`), relative paths below the working folder.
     pub fn sessions_dir(&self, app: &AppHandle) -> PathBuf {
-        let configured = std::fs::read_to_string(self.aar_config_file(app))
-            .ok()
-            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-            .and_then(|v| v.get("session_dir").and_then(|d| d.as_str()).map(PathBuf::from));
-        sessions_dir_from(configured, &self.resolved_working_dir(app))
+        sessions_dir_from(self.configured_sessions_dir(app), &self.resolved_working_dir(app))
     }
 
-    /// Working directory to start the agent in.
+    fn configured_sessions_dir(&self, app: &AppHandle) -> Option<PathBuf> {
+        std::fs::read_to_string(self.aar_config_file(app))
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|v| v.get("session_dir").and_then(|d| d.as_str()).map(PathBuf::from))
+    }
+
+    /// Working directory to start the agent in: the chosen folder, else
+    /// `Documents\Aar` (created; the agent's own files stay out of the profile),
+    /// else the home folder.
     pub fn resolved_working_dir(&self, app: &AppHandle) -> PathBuf {
         let wd = self.working_dir.trim();
         if !wd.is_empty() {
@@ -395,8 +404,55 @@ impl Settings {
                 return p;
             }
         }
+        let own = default_working_dir();
+        if std::fs::create_dir_all(&own).is_ok() {
+            return own;
+        }
         app.path().home_dir().unwrap_or_else(|_| PathBuf::from("."))
     }
+
+    /// Versions before 0.1.11 worked in the home folder: copy their
+    /// conversations once to the sessions folder below `Documents\Aar`
+    /// (copy, not move – the aar command line may use the old folder too).
+    pub fn migrate_sessions(&self, app: &AppHandle) {
+        let Ok(data) = app.path().app_local_data_dir() else { return };
+        let marker = data.join("sessions-copied");
+        if marker.exists() || !self.working_dir.trim().is_empty() {
+            return;
+        }
+        let Ok(home) = app.path().home_dir() else { return };
+        let configured = self.configured_sessions_dir(app);
+        let old = sessions_dir_from(configured.clone(), &home);
+        let new = sessions_dir_from(configured, &self.resolved_working_dir(app));
+        if let Ok(n) = copy_sessions(&old, &new) {
+            let _ = std::fs::create_dir_all(&data);
+            let _ = std::fs::write(&marker, format!("{n}\n"));
+        }
+    }
+}
+
+/// `Documents\Aar` (the real Documents folder, also when it lives in OneDrive).
+pub fn default_working_dir() -> PathBuf {
+    crate::rules::known_folders().documents.join("Aar")
+}
+
+/// Copy `*.jsonl` from `old` to `new` that are not there yet; Ok(copied).
+fn copy_sessions(old: &std::path::Path, new: &std::path::Path) -> std::io::Result<usize> {
+    if old == new || !old.is_dir() {
+        return Ok(0);
+    }
+    std::fs::create_dir_all(new)?;
+    let mut n = 0;
+    for entry in std::fs::read_dir(old)?.flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "jsonl") {
+            let target = new.join(entry.file_name());
+            if !target.exists() && std::fs::copy(&path, &target).is_ok() {
+                n += 1;
+            }
+        }
+    }
+    Ok(n)
 }
 
 /// How many `settings.json.*.bak` files stay.
@@ -460,6 +516,26 @@ pub fn native_separators(p: PathBuf) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copies_old_sessions_once_without_overwriting() {
+        let base = std::env::temp_dir().join(format!("aar-ui-sessions-{}", std::process::id()));
+        let (old, new) = (base.join("old"), base.join("new"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(old.join("a.jsonl"), "old-a").unwrap();
+        std::fs::write(old.join("b.jsonl"), "old-b").unwrap();
+        std::fs::write(old.join("notes.txt"), "x").unwrap();
+        std::fs::write(new.join("b.jsonl"), "new-b").unwrap();
+        assert_eq!(copy_sessions(&old, &new).unwrap(), 1);
+        assert_eq!(std::fs::read_to_string(new.join("a.jsonl")).unwrap(), "old-a");
+        assert_eq!(std::fs::read_to_string(new.join("b.jsonl")).unwrap(), "new-b");
+        assert!(!new.join("notes.txt").exists());
+        assert!(old.join("a.jsonl").exists(), "copied, not moved");
+        assert_eq!(copy_sessions(&old, &old).unwrap(), 0);
+        assert_eq!(copy_sessions(&base.join("missing"), &new).unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn sessions_dir_follows_the_aar_config() {

@@ -522,9 +522,17 @@ impl AgentProcess {
         if bundled {
             cmd.env("PYTHONNOUSERSITE", "1");
         }
+        // Safe settings whatever ~/.aar/config.json says (aar >= 0.5.4): no OS sandbox
+        // that relabels folders, approvals for writes/commands, built-in deny lists.
+        // Experts can let the config's own safety settings apply (⚙ → Advanced).
+        if !settings.config_safety {
+            cmd.env("AAR_SAFETY_PROFILE", "desktop");
+        }
         cmd.env("PYTHONUTF8", "1")
             .env("PYTHONIOENCODING", "utf-8")
             .env("AAR_LAUNCHED_BY", "aar-ui")
+            // aar works in Documents\Aar; its file tools may still use the user's folders.
+            .env("AAR_EXTRA_ALLOWED_PATHS", extra_allowed_paths(settings))
             // Extensions switched off in the settings (aar >= disabled_extensions).
             .env("AAR_DISABLED_EXTENSIONS", settings.disabled_extensions.join(","));
 
@@ -686,6 +694,17 @@ impl AgentProcess {
 fn lines_since(tail: &VecDeque<String>, total: u64, mark: u64) -> String {
     let n = (total.saturating_sub(mark) as usize).min(tail.len());
     tail.iter().skip(tail.len() - n).cloned().collect::<Vec<_>>().join("\n")
+}
+
+/// The user's folders aar's file tools may use besides its working folder
+/// (`AAR_EXTRA_ALLOWED_PATHS`, separated like PATH): Desktop, Documents,
+/// Downloads, Pictures and the photo folders.
+fn extra_allowed_paths(settings: &Settings) -> std::ffi::OsString {
+    let f = crate::rules::known_folders();
+    let mut list = vec![f.desktop, f.documents, f.downloads, f.pictures];
+    list.extend(settings.photo_folders.iter().filter(|p| !p.trim().is_empty()).map(PathBuf::from));
+    list.dedup();
+    std::env::join_paths(list).unwrap_or_default()
 }
 
 #[cfg(test)]

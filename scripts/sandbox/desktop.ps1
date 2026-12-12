@@ -16,6 +16,8 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\sandbox\desktop.ps1 -Mode widget -SkipPaint -Provider openai -Model qwen4-35b-a3b -Tasks server-ctx,date,context
 #     # own OpenAI-compatible server (default http://<gateway>:8085/v1; it must listen there, not only on
 #     # 127.0.0.1): widget settings only, no aar config file, context size left to the server
+#     # -AarProfile: instead an own ~/.aar/config.json profile of type openai with "read_timeout": null
+#     # (as users write it for slow local models) and no provider in the widget settings
 #
 # -Installer: installer to test (default: the newest dist\Aar_*_x64-setup.exe).
 # The host's Ollama runs the model on its GPU; -Cpu asks it for processor only
@@ -40,7 +42,8 @@ param(
   [int]$TimeoutMinutes = 120,
   [switch]$SkipPaint,
   [switch]$KeepOpen,
-  [switch]$Cpu
+  [switch]$Cpu,
+  [switch]$AarProfile
 )
 $ErrorActionPreference = "Stop"
 $repo = Resolve-Path "$PSScriptRoot\..\.."
@@ -57,7 +60,7 @@ if ($AarSrc) {
   robocopy "$AarSrc\tools\windows_mcp" "$in\override\windows_mcp" /E /XD __pycache__ /NFL /NDL /NJH /NJS | Out-Null
   Copy-Item "$AarSrc\agent\extensions\mcp.py" "$in\override\aar_mcp.py"
 }
-@{ mode = $Mode; tasks = $Tasks; model = $Model; numCtx = $NumCtx; llmUrl = $LlmUrl; provider = $Provider; cpu = [bool]$Cpu } | ConvertTo-Json | Set-Content "$in\params.json" -Encoding UTF8
+@{ mode = $Mode; tasks = $Tasks; model = $Model; numCtx = $NumCtx; llmUrl = $LlmUrl; provider = $Provider; cpu = [bool]$Cpu; aarProfile = [bool]$AarProfile } | ConvertTo-Json | Set-Content "$in\params.json" -Encoding UTF8
 
 $paintMap = if ($SkipPaint) { "" } else { "<MappedFolder><HostFolder>$pkgs</HostFolder><SandboxFolder>C:\paint-pkgs</SandboxFolder><ReadOnly>true</ReadOnly></MappedFolder>" }
 $config = @"

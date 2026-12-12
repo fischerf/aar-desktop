@@ -84,7 +84,16 @@ if ($params.mode -eq "tasks") {
   $env:AAR_TEST_LLM_EXTRA = $llmExtra | ConvertTo-Json -Compress
   & $py "$in\desktop_tasks.py" $out $url $params.model $params.tasks $params.numCtx *> "$out\desktop_tasks.log"
 } elseif ($params.mode -eq "widget") {
-  if ($openai) {
+  if ($openai -and $params.aarProfile) {
+    # Own server as an aar profile like users write it: type openai, no read timeout for slow
+    # local models (0.1.9: every prompt failed with "Invalid timeout", openai 3.x runs on httpx2).
+    New-Item -ItemType Directory -Force "$env:USERPROFILE\.aar", "$env:APPDATA\de.aar.ui" | Out-Null
+    $engine = @{ name = "openai"; model = $params.model; api_key = "local"; base_url = $url; extra = @{ read_timeout = $null; supports_tools = $true } }
+    @{ provider = "engine"; session_dir = ".agent/sessions"; providers = @{ engine = $engine } } |
+      ConvertTo-Json -Depth 5 | Set-Content "$env:USERPROFILE\.aar\config.json" -Encoding ASCII
+    @{ language = "de" } | ConvertTo-Json | Set-Content "$env:APPDATA\de.aar.ui\settings.json" -Encoding UTF8
+    Log "aar profile 'engine': openai $url model=$($params.model) read_timeout=null"
+  } elseif ($openai) {
     # Own server chosen in the widget settings (OpenAI, address, model, no key, context size
     # empty) and no aar config file: aar's own defaults, size from the server.
     New-Item -ItemType Directory -Force "$env:APPDATA\de.aar.ui" | Out-Null

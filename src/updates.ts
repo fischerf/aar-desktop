@@ -133,7 +133,7 @@ function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-function button(label: string, primary: boolean, run: () => void, id?: string): HTMLButtonElement {
+export function button(label: string, primary: boolean, run: () => void, id?: string): HTMLButtonElement {
   const b = document.createElement("button");
   b.type = "button";
   b.className = primary ? "primary" : "secondary";
@@ -144,7 +144,7 @@ function button(label: string, primary: boolean, run: () => void, id?: string): 
 }
 
 /** Text, buttons and a progress bar – used in the chat card and in the settings. */
-class Panel {
+export class Panel {
   readonly text = document.createElement("p");
   readonly actions = document.createElement("div");
   private row: HTMLElement | null = null;
