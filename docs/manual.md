@@ -393,9 +393,9 @@ Open the settings with ⚙ in the header of the chat bubble.
 | Permissions | What Aar may do without asking (always / this conversation), each with *Revoke*; *Revoke all* |
 | Language | Display language: automatic (system language), English, German or Simplified Chinese |
 | Language model connection | Profile / provider, named custom providers (*+ Custom provider*), API key, server address, model, *Test*, *Setup assistant …* |
-| Advanced | aar configuration file, agent program, arguments, working folder, keyboard shortcut |
+| Advanced | aar configuration file, *Use the safety settings of the aar configuration* (experts), agent program, arguments, working folder (empty = `Documents\Aar`), keyboard shortcut |
 | Updates | *Look for new versions at start*, *Check now* ([Updates](#updates)) |
-| Troubleshooting | *Show conversation history*, *Show log*, *Install previous version …*, copy version details, *Quit Aar* |
+| Troubleshooting | *Show conversation history*, *Show log*, *Install previous version …*, *Folder permissions* (only when aar lowered some), copy version details, *Quit Aar* |
 
 **Extensions** – install, switch on/off and remove extensions ([section 6](#6-extensions)).
 
@@ -404,6 +404,16 @@ Open the settings with ⚙ in the header of the chat bubble.
 **Photos** – photo folders, the describing model and the photo index ([section 5](#5-photo-search)).
 
 The settings are saved in `%APPDATA%\de.aar.ui\settings.json`.
+
+**Safety.** The aar command line uses the same configuration file (`~/.aar/config.json`). Whatever it says, Aar
+Desktop works without a sandbox that changes folder permissions, asks before it changes files or runs commands and
+keeps aar's built-in block lists; a card and a notice under *Advanced* name settings of the file that are ignored.
+Experts can let the file's own safety settings apply (*Use the safety settings of the aar configuration*).
+
+**Folder permissions.** Older aar versions could give the user folder the Windows label *low integrity* (sandbox mode
+`windows` in the configuration file); programs started from there – such as downloaded installers – then run
+restricted. If Aar finds this label on your user folder or its working folder, a card offers *Repair*. Folders aar
+labelled on purpose for its sandbox are listed under *Troubleshooting* with *Reset*. Aar does not touch other folders.
 
 ---
 
@@ -414,7 +424,7 @@ The settings are saved in `%APPDATA%\de.aar.ui\settings.json`.
 | The program | `%LOCALAPPDATA%\Aar` |
 | Settings | `%APPDATA%\de.aar.ui\settings.json` |
 | Your own instructions for Aar (optional) | `%APPDATA%\de.aar.ui\rules.md` – plain text, e.g. "Address me formally" or "Save documents in D:\Office"; used from the next start |
-| Conversations | `<working folder>\.agent\sessions` (by default in your user folder) |
+| Conversations | `<working folder>\.agent\sessions` (by default `Documents\Aar\.agent\sessions`) |
 | Log (warnings and errors) | `%LOCALAPPDATA%\de.aar.ui\logs\aar.log` |
 | Extensions | `%LOCALAPPDATA%\de.aar.ui\extensions` |
 | Tool servers | `%LOCALAPPDATA%\de.aar.ui\mcp\<id>` |
