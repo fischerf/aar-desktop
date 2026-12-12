@@ -67,9 +67,11 @@ export const permText = t;
 /** Tools that can do a lot of harm with one call (any command, script, deleting):
  * the widget only lets the user allow them for one conversation. Windows desktop:
  * launch_app starts any program with arguments (e.g. PowerShell), send_keys and
- * set_text type into whatever window has the focus (a console, Win+R). */
+ * set_text type into whatever window has the focus (a console, Win+R).
+ * windows_sandbox_folder: aar's question before its `windows` sandbox lowers the
+ * Windows permissions of a folder (wrong folder = broken installers). */
 const RISKY_TOOLS = new Set([
-  "bash", "powershell", "acp_terminal", "run_command", "shell", "spawn_agent",
+  "bash", "powershell", "acp_terminal", "run_command", "shell", "spawn_agent", "windows_sandbox_folder",
   "evaluate_script", "browser_evaluate", "upload_file", "browser_file_upload",
   "delete_file", "move_file",
   "launch_app", "send_keys", "set_text",

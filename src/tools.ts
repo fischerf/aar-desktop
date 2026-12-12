@@ -7,7 +7,8 @@ type VerbKey =
   | "read_file" | "write_file" | "edit_file" | "list_directory" | "find_files" | "grep" | "bash"
   | "powershell" | "acp_terminal" | "list_windows" | "focus_window" | "launch_app" | "close_window"
   | "get_ui_tree" | "click_element" | "set_text" | "send_keys" | "read_text" | "screenshot" | "click_at"
-  | "drag" | "paint_draw" | "color_map" | "spawn_agent" | "web_search" | "fetch" | "companion_status";
+  | "drag" | "paint_draw" | "color_map" | "spawn_agent" | "web_search" | "fetch" | "companion_status"
+  | "windows_sandbox_folder";
 
 const verbText = strings<VerbKey>({
   de: {
@@ -18,6 +19,7 @@ const verbText = strings<VerbKey>({
     find_files: "Dateien suchen",
     grep: "In Dateien suchen",
     bash: "Befehl ausführen",
+    windows_sandbox_folder: "Windows-Rechte eines Ordners herabsetzen",
     powershell: "PowerShell-Befehl ausführen",
     acp_terminal: "Befehl ausführen",
     // Windows desktop control (bundled MCP server)
@@ -48,6 +50,7 @@ const verbText = strings<VerbKey>({
     find_files: "Find files",
     grep: "Search in files",
     bash: "Run a command",
+    windows_sandbox_folder: "Lower the Windows permissions of a folder",
     powershell: "Run a PowerShell command",
     acp_terminal: "Run a command",
     list_windows: "Look at open windows",
@@ -77,6 +80,7 @@ const verbText = strings<VerbKey>({
     find_files: "查找文件",
     grep: "在文件中搜索",
     bash: "运行命令",
+    windows_sandbox_folder: "降低文件夹的 Windows 权限",
     powershell: "运行 PowerShell 命令",
     acp_terminal: "运行命令",
     list_windows: "查看打开的窗口",
@@ -105,7 +109,7 @@ const VERB_KEYS: Record<VerbKey, true> = {
   bash: true, powershell: true, acp_terminal: true, list_windows: true, focus_window: true, launch_app: true,
   close_window: true, get_ui_tree: true, click_element: true, set_text: true, send_keys: true, read_text: true,
   screenshot: true, click_at: true, drag: true, paint_draw: true, color_map: true, spawn_agent: true, web_search: true, fetch: true,
-  companion_status: true,
+  companion_status: true, windows_sandbox_folder: true,
 };
 
 function verbOf(name: string): string | undefined {
@@ -480,7 +484,7 @@ function detailOf(input: unknown): string {
   if (!input || typeof input !== "object") return typeof input === "string" ? input : "";
   const o = input as Record<string, unknown>;
   if (Array.isArray(o.terms) && o.terms.length) return o.terms.join(", "); // photo_search
-  for (const k of ["path", "file_path", "command", "query", "pattern", "url", "text", "keys", "name_or_path", "app", "element", "window", "name", "task", "prompt"]) {
+  for (const k of ["path", "file_path", "folder", "command", "query", "pattern", "url", "text", "keys", "name_or_path", "app", "element", "window", "name", "task", "prompt"]) {
     const v = o[k];
     if (typeof v === "string" && v.trim()) return v.length > 140 ? v.slice(0, 140) + "…" : v;
   }
@@ -491,6 +495,7 @@ function iconOf(kind: string | undefined, name: string): string {
   if (DESKTOP_ICONS[name]) return DESKTOP_ICONS[name];
   const group = Object.prototype.hasOwnProperty.call(EXTRA_TOOLS, name) ? EXTRA_TOOLS[name] : undefined;
   if (group) return group.startsWith("mem_") ? "🧠" : group.startsWith("photo_") ? "🖼️" : "🌐";
+  if (name === "windows_sandbox_folder") return "⚠️";
   if (name === "bash" || name === "powershell" || name === "acp_terminal" || kind === "execute") return "⌨️";
   switch (kind) {
     case "read":

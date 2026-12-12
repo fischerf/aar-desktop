@@ -1177,6 +1177,61 @@ await run("light");
   }
 }
 
+// Safety: lowered folder permissions (repair card), CLI safety settings ignored here.
+{
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 400, height: 640 } });
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  await page.addInitScript(() => {
+    window.__aarSafetyDelay = 50;
+    window.__shimIntegrity = [
+      { path: "C:\\Users\\Demo", source: "home", low: true, explicit: true },
+      { path: "C:\\Users\\Demo\\Documents\\Aar", source: "workdir", low: true, explicit: false },
+      { path: "D:\\aar-box", source: "sandbox", low: true, explicit: true },
+    ];
+    window.__shimSafetyOverrides = ["sandbox:windows", "approve-execute"];
+  });
+  await page.addInitScript(shim);
+  await page.goto(BASE);
+  await page.waitForSelector(".safety-card", { state: "attached", timeout: 5000 }).catch(() => {});
+  await page.waitForFunction(() => document.querySelectorAll(".safety-card").length === 2, null, { timeout: 5000 }).catch(() => {});
+  const cards = page.locator(".safety-card");
+  check(await cards.count() === 2, `safety: repair card + config warning (${await cards.count()})`);
+  check((await cards.nth(0).innerText()).includes("C:\\Users\\Demo"), "safety: repair card names the folder");
+  check((await cards.nth(1).innerText()).includes("windows"), "safety: config warning names the sandbox mode");
+  await page.mouse.move(330, 580);
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.waitForSelector("#app:not(.collapsed)");
+  await page.screenshot({ path: `${OUT}/safety-cards.png` });
+  await page.click("#btn-integrity-repair");
+  await page.waitForSelector(".safety-card.resolved", { timeout: 3000 }).catch(() => {});
+  check(JSON.stringify(await page.evaluate(() => window.__shim.repaired)) === JSON.stringify(["C:\\Users\\Demo"]), "safety: card repairs only the home folder (not the sandbox folder)");
+  await page.click("#btn-safety-understood");
+  check(await page.locator(".safety-card.resolved").count() === 2, "safety: both cards resolved");
+  check(await page.evaluate(() => localStorage.getItem("aar-ui:safety-overrides-seen")) !== null, "safety: warning remembered");
+  // Settings: sandbox folder listed with "Reset"; the expert switch is saved and silences the ignored-list.
+  await page.evaluate(() => document.querySelector("#btn-settings")?.click());
+  await page.waitForSelector("#settings:not([hidden])", { timeout: 3000 }).catch(() => {});
+  await page.waitForSelector("#integrity-box:not([hidden]) .integrity-reset", { state: "attached", timeout: 3000 }).catch(() => {});
+  const boxText = await page.evaluate(() => document.querySelector("#integrity-box")?.textContent ?? "");
+  check(boxText.includes("aar-box") && await page.locator("#integrity-box .integrity-reset").count() === 1, `safety: settings list the sandbox folder with Reset (${boxText})`);
+  await page.evaluate(() => document.querySelector("#integrity-box .integrity-reset")?.click());
+  await page.waitForFunction(() => (window.__shim.repaired ?? []).length === 2, null, { timeout: 3000 }).catch(() => {});
+  check((await page.evaluate(() => window.__shim.repaired)).includes("D:\\aar-box"), "safety: Reset repairs the sandbox folder");
+  const warnShown = await page.evaluate(() => !document.querySelector("#config-safety")?.hidden);
+  check(warnShown, "safety: settings name the ignored settings");
+  await page.evaluate(() => { const c = document.querySelector("#set-config-safety"); c.checked = true; c.dispatchEvent(new Event("change")); });
+  check(await page.evaluate(() => document.querySelector("#config-safety")?.hidden === true), "safety: expert switch hides the ignored list");
+  await page.evaluate(() => document.querySelector("#btn-settings-save")?.click());
+  await page.waitForFunction(() => window.__shim.settings.configSafety === true, null, { timeout: 3000 }).catch(() => {});
+  check(await page.evaluate(() => window.__shim.settings.configSafety) === true, "safety: expert switch saved");
+  check(!errors.length, `safety: no page errors ${errors.join(" | ")}`);
+  await browser.close();
+}
+
 // Mascot moods sheet.
 {
   const browser = await chromium.launch();

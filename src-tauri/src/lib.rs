@@ -1,6 +1,7 @@
 #[macro_use]
 mod i18n;
 mod addons;
+mod integrity;
 mod agents;
 mod agent_log;
 mod agent_process;
@@ -848,6 +849,29 @@ fn aar_config_info(app: AppHandle, state: State<AppState>, config_path: Option<S
     llm_config::read_aar_config(&s.aar_config_file(&app))
 }
 
+/// Home folder and working folder(s) of the widget: where an older aar's
+/// `windows` sandbox may have set a Low label for it.
+fn integrity_dirs(app: &AppHandle) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
+    let home = app.path().home_dir().unwrap_or_default();
+    let s = app.state::<AppState>().settings.lock().unwrap().clone();
+    (home, vec![s.resolved_working_dir(app)])
+}
+
+/// Low integrity labels aar may have set (Windows; elsewhere empty).
+#[tauri::command]
+async fn integrity_check(app: AppHandle) -> integrity::Report {
+    let (home, wd) = integrity_dirs(&app);
+    tauri::async_runtime::spawn_blocking(move || integrity::check(&home, &wd)).await.unwrap_or_default()
+}
+
+/// Remove the Low label of these folders (only ones `integrity_check` lists;
+/// may take minutes on a big profile).
+#[tauri::command]
+async fn integrity_repair(app: AppHandle, paths: Vec<String>) -> Vec<integrity::RepairRow> {
+    let (home, wd) = integrity_dirs(&app);
+    tauri::async_runtime::spawn_blocking(move || integrity::repair(&home, &wd, &paths)).await.unwrap_or_default()
+}
+
 #[tauri::command]
 async fn check_endpoint(url: String) -> llm_config::EndpointCheck {
     tauri::async_runtime::spawn_blocking(move || llm_config::check_endpoint(&url))
@@ -994,8 +1018,14 @@ fn diagnose(path: &str) {
         "bundledHelpers": res.as_deref().is_some_and(agent_process::bundled_helpers),
         "aarOnPath": agent_process::resolve_program("aar").map(|p| p.to_string_lossy().into_owned()),
         "mcpServers": res.as_deref().map(|d| agent_process::bundled_mcp_servers(d, false)).unwrap_or_default(),
+        "integrity": integrity::check(&cli_home(), &[settings::default_working_dir()]),
     });
     let _ = std::fs::write(path, serde_json::to_string_pretty(&report).unwrap_or_default());
+}
+
+/// Home folder for the CLI modes (no Tauri app there).
+fn cli_home() -> std::path::PathBuf {
+    std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(Into::into).unwrap_or_default()
 }
 
 /// `aar-desktop.exe --setup <log file> [model]`: unattended setup (install/start
@@ -1051,6 +1081,18 @@ pub fn run() {
         diagnose(args.get(i + 1).map(String::as_str).unwrap_or("aar-desktop-diagnose.json"));
         return;
     }
+    // `--repair-integrity <json>`: remove a Low label an older aar set on the home
+    // or default working folder (what the repair card does), report before/after.
+    if let Some(i) = args.iter().position(|a| a == "--repair-integrity") {
+        let (home, wd) = (cli_home(), [settings::default_working_dir()]);
+        let before = integrity::check(&home, &wd);
+        let low: Vec<String> = before.folders.iter().filter(|f| f.explicit && f.source != "sandbox").map(|f| f.path.clone()).collect();
+        let rows = integrity::repair(&home, &wd, &low);
+        let report = serde_json::json!({ "before": before, "repair": rows, "after": integrity::check(&home, &wd) });
+        let path = args.get(i + 1).map(String::as_str).unwrap_or("aar-desktop-integrity.json");
+        let _ = std::fs::write(path, serde_json::to_string_pretty(&report).unwrap_or_default());
+        return;
+    }
     if let Some(i) = args.iter().position(|a| a == "--setup") {
         let log = args.get(i + 1).map(String::as_str).unwrap_or("aar-desktop-setup.log");
         setup_cli(log, args.get(i + 2).map(String::as_str));
@@ -1081,6 +1123,8 @@ pub fn run() {
             desktop_gate::purge(&handle);
             Settings::backup_on_version_change(&handle, &handle.package_info().version.to_string());
             let settings = Settings::load(&handle);
+            // Conversations of versions that worked in the home folder.
+            settings.migrate_sessions(&handle);
             // Until the webview reports the resolved language (auto = Windows language).
             i18n::set_lang(if settings.language.is_empty() { "de" } else { &settings.language });
             let anchor = match (settings.anchor_right, settings.anchor_bottom) {
@@ -1224,6 +1268,8 @@ pub fn run() {
             turn_files,
             open_file,
             aar_config_info,
+            integrity_check,
+            integrity_repair,
             check_endpoint,
             check_provider,
             setup_system_info,

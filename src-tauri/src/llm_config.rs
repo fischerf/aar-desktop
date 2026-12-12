@@ -37,6 +37,35 @@ pub struct AarConfigInfo {
     pub profiles: Vec<Profile>,
     /// Top-level `context_window` (used when a profile has none; 0 = unset).
     pub context_window: u64,
+    /// Safety settings of the (CLI-shared) config that aar's desktop profile
+    /// overrides for the widget: `sandbox:<mode>`, `approve-writes`,
+    /// `approve-execute`, `deny-lists`.
+    pub safety_overrides: Vec<String>,
+}
+
+/// Safety settings the widget's `AAR_SAFETY_PROFILE=desktop` does not apply
+/// (mirrors aar `agent/safety/profile.py`).
+pub fn safety_overrides(json: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(safety) = json.get("safety") else { return out };
+    if let Some(mode) = safety.pointer("/sandbox/mode").and_then(Value::as_str) {
+        if mode != "local" {
+            out.push(format!("sandbox:{mode}"));
+        }
+    }
+    if safety.get("require_approval_for_writes") == Some(&Value::Bool(false)) {
+        out.push("approve-writes".into());
+    }
+    if safety.get("require_approval_for_execute") == Some(&Value::Bool(false)) {
+        out.push("approve-execute".into());
+    }
+    let lists = ["denied_paths", "denied_commands", "denied_command_patterns", "denied_powershell_patterns"];
+    if lists.iter().any(|k| safety.get(*k).is_some_and(Value::is_array))
+        || safety.pointer("/sandbox/env_denylist_patterns").is_some_and(Value::is_array)
+    {
+        out.push("deny-lists".into());
+    }
+    out
 }
 
 fn profile_from(key: &str, v: &Value) -> Profile {
@@ -79,6 +108,7 @@ pub fn read_aar_config(path: &Path) -> AarConfigInfo {
         info.profiles = map.iter().map(|(k, v)| profile_from(k, v)).collect();
     }
     info.context_window = json.get("context_window").and_then(Value::as_u64).unwrap_or(0);
+    info.safety_overrides = safety_overrides(&json);
     match json.get("provider") {
         Some(Value::String(key)) => info.default_profile = key.clone(),
         Some(obj @ Value::Object(_)) => info.default_inline = Some(profile_from("", obj)),
@@ -561,6 +591,22 @@ pub fn check_provider(kind: &str, base_url: &str, key: &str, model: &str) -> End
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn safety_overrides_of_cli_config() {
+        let none = serde_json::json!({ "provider": "x" });
+        assert!(safety_overrides(&none).is_empty());
+        let safe = serde_json::json!({ "safety": { "sandbox": { "mode": "local" }, "require_approval_for_writes": true } });
+        assert!(safety_overrides(&safe).is_empty());
+        let loose = serde_json::json!({ "safety": {
+            "sandbox": { "mode": "windows", "env_denylist_patterns": [] },
+            "require_approval_for_writes": false,
+            "require_approval_for_execute": false,
+        } });
+        assert_eq!(safety_overrides(&loose), ["sandbox:windows", "approve-writes", "approve-execute", "deny-lists"]);
+        let lists = serde_json::json!({ "safety": { "denied_commands": ["x"] } });
+        assert_eq!(safety_overrides(&lists), ["deny-lists"]);
+    }
 
     #[test]
     fn parses_urls() {

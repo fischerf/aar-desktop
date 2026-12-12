@@ -40,6 +40,8 @@ window (an eagle mascot) and is usually not a technical person.
 - Pictures: {pictures}
 - User folder: {home}
 
+Your file tools can use Desktop, Documents, Downloads, Pictures and the photo folders – not the rest of the user folder.
+
 Always pass full paths to tools, e.g. {desktop}\Einladung.txt, never relative ones. Save new documents on the Desktop or in Documents
 unless the user names another place, with a clear file name. To see what is in a folder use
 list_directory (not the Explorer window).

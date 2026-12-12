@@ -387,7 +387,7 @@
         case "aar_config_info":
           return window.__shimFirstRun
             ? { path: aarConfig.path, found: false, error: "Konfiguration nicht lesbar", defaultProfile: "", defaultInline: null, profiles: [] }
-            : aarConfig;
+            : { ...aarConfig, safetyOverrides: window.__shimSafetyOverrides ?? [] };
         case "setup_system_info":
           return window.__shim.sys ?? {
             ramMb: 65536, cpuThreads: 32,
@@ -580,6 +580,15 @@
           Object.assign(settings, args.settings, { disabledExtensions, mcpServers, photoFolders, photoModel, allowedTools });
           return null;
         }
+        // Low integrity labels (src-tauri/src/integrity.rs): __shimIntegrity until repaired.
+        case "integrity_check":
+          return {
+            folders: (window.__shimIntegrity ?? []).map((f) =>
+              (window.__shim.repaired ?? []).includes(f.path) ? { ...f, low: false, explicit: false } : f),
+          };
+        case "integrity_repair":
+          window.__shim.repaired = [...(window.__shim.repaired ?? []), ...args.paths];
+          return args.paths.map((path) => ({ path, outcome: "removed" }));
         // Updates (src-tauri/src/updates.rs): what the test sets in __shimUpdate / __shimRollback.
         case "update_check":
           window.__shim.updateChecks = (window.__shim.updateChecks ?? 0) + 1;
