@@ -378,6 +378,22 @@ async function run(colorScheme) {
   await page.waitForTimeout(100);
   const sent = await page.evaluate(() => window.__shim.sent.filter((m) => m.method === "session/set_config_option"));
   check(sent.length === 1 && sent[0].params.value === "read-only", "set_config_option sent");
+  // Effort: plain names, unknown levels as the agent calls them; the levels follow the model.
+  const effort = page.locator('#session-options select[data-option="reasoning_effort"]');
+  const effortTexts = await effort.locator("option").allInnerTexts();
+  check(effortTexts.join("|") === "Standard des Modells|Ohne Nachdenken|Niedrig|Hoch|turbo", `effort levels: ${effortTexts}`);
+  await effort.selectOption("low");
+  await page.waitForTimeout(100);
+  const effortSent = await page.evaluate(() => window.__shim.sent.filter((m) => m.params?.configId === "reasoning_effort"));
+  check(effortSent.length === 1 && effortSent[0].params.value === "low", "effort sent to the agent");
+  check((await effort.inputValue()) === "low", "effort stays selected");
+  const modelOption = page.locator('#session-options select[data-option="model"]');
+  await modelOption.selectOption("fast");
+  await page.waitForTimeout(100);
+  check((await effort.count()) === 0, "no effort choice for a model without levels");
+  await modelOption.selectOption("mock");
+  await page.waitForTimeout(100);
+  check((await effort.inputValue()) === "low", "effort choice back with the model");
   await page.screenshot({ path: `${OUT}/settings-${colorScheme}.png` });
 
   // LLM connection: profiles from the aar config, endpoint test.

@@ -239,6 +239,15 @@ const t = strings({
     modeReview: "Vorher fragen (empfohlen)",
     modeAuto: "Ohne Nachfrage arbeiten",
     modeReadOnly: "Nur lesen, nichts ändern",
+    effortDefault: "Standard des Modells",
+    effortOff: "Ohne Nachdenken",
+    effortOn: "Mit Nachdenken",
+    effortMinimal: "Minimal",
+    effortLow: "Niedrig",
+    effortMedium: "Mittel",
+    effortHigh: "Hoch",
+    effortXhigh: "Sehr hoch",
+    effortMax: "Maximal",
     modelLabel: "Modell {model}",
     diagPaths: "Gespräche: {sessions}\nProtokoll: {log}",
     ctxText: "{used} / {size}",
@@ -473,6 +482,15 @@ const t = strings({
     modeReview: "Ask first (recommended)",
     modeAuto: "Work without asking",
     modeReadOnly: "Read only, change nothing",
+    effortDefault: "Model default",
+    effortOff: "No thinking",
+    effortOn: "With thinking",
+    effortMinimal: "Minimal",
+    effortLow: "Low",
+    effortMedium: "Medium",
+    effortHigh: "High",
+    effortXhigh: "Very high",
+    effortMax: "Maximum",
     modelLabel: "Model {model}",
     diagPaths: "Conversations: {sessions}\nLog: {log}",
     ctxText: "{used} / {size}",
@@ -707,6 +725,15 @@ const t = strings({
     modeReview: "先询问（推荐）",
     modeAuto: "无需询问直接工作",
     modeReadOnly: "只读，不做更改",
+    effortDefault: "模型默认",
+    effortOff: "不思考",
+    effortOn: "思考",
+    effortMinimal: "极低",
+    effortLow: "低",
+    effortMedium: "中",
+    effortHigh: "高",
+    effortXhigh: "很高",
+    effortMax: "最高",
     modelLabel: "模型 {model}",
     diagPaths: "对话：{sessions}\n日志：{log}",
     ctxText: "{used} / {size}",
@@ -1571,7 +1598,10 @@ function handleUpdate(u: SessionUpdate) {
       break;
     case "config_option_update": {
       const opts = (u as { configOptions?: ConfigOption[] }).configOptions;
-      if (opts) configOptions = opts;
+      if (opts) {
+        configOptions = opts;
+        if (!settingsView.hidden) renderSessionOptions();
+      }
       break;
     }
     case "usage_update": {
@@ -2362,6 +2392,21 @@ const optionName = (id: string): string | undefined =>
   ({ model: t("optModel"), mode: t("optMode"), reasoning_effort: t("optEffort") })[id];
 const modeName = (v: string): string | undefined =>
   ({ review: t("modeReview"), auto: t("modeAuto"), "read-only": t("modeReadOnly") })[v];
+const effortName = (v: string): string | undefined =>
+  ({
+    default: t("effortDefault"),
+    off: t("effortOff"),
+    on: t("effortOn"),
+    minimal: t("effortMinimal"),
+    low: t("effortLow"),
+    medium: t("effortMedium"),
+    high: t("effortHigh"),
+    xhigh: t("effortXhigh"),
+    max: t("effortMax"),
+  })[v.toLowerCase()];
+/** Plain-language name of an option's value, if the widget has one. */
+const valueName = (optId: string, v: string): string | undefined =>
+  optId === "mode" ? modeName(v) : optId === "reasoning_effort" ? effortName(v) : undefined;
 
 let loadedSettings: Settings | null = null;
 let aarConfig: AarConfigInfo | null = null;
@@ -3116,10 +3161,11 @@ function renderSessionOptions() {
     const label = document.createElement("label");
     label.textContent = optionName(opt.id) ?? opt.name;
     const sel = document.createElement("select");
+    sel.dataset.option = opt.id;
     for (const o of opt.options) {
       const el = document.createElement("option");
       el.value = o.value;
-      el.textContent = (opt.id === "mode" && modeName(o.value)) || o.name;
+      el.textContent = valueName(opt.id, o.value) ?? o.name;
       if (o.description) el.title = o.description;
       el.selected = o.value === opt.currentValue;
       sel.appendChild(el);
@@ -3131,7 +3177,11 @@ function renderSessionOptions() {
         if (updated.length) configOptions = updated;
         else opt.currentValue = sel.value;
         $("settings-error").textContent = "";
+        // The other options can depend on this one (effort levels on the model).
+        renderSessionOptions();
+        document.querySelector<HTMLSelectElement>(`#session-options select[data-option="${CSS.escape(opt.id)}"]`)?.focus();
       } catch (e) {
+        sel.value = opt.currentValue as string;
         $("settings-error").textContent = t("optionChangeFailed", { name: label.textContent ?? "", error: errText(e) });
       }
     });

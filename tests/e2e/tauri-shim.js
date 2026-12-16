@@ -27,12 +27,19 @@
   const waiting = new Map();
   let cancelled = false;
   let usedTokens = 9000;
-  const configOptions = [
+  // Effort levels belong to the model: mock has some, fast has none (like aar).
+  const effortOption = { id: "reasoning_effort", name: "Reasoning effort", type: "select", currentValue: "default",
+    category: "thought_level", options: [{ value: "default", name: "Default (High)" }, { value: "off", name: "Off" },
+      { value: "low", name: "Low" }, { value: "high", name: "High" }, { value: "turbo", name: "turbo" }] };
+  const allOptions = [
     { id: "model", name: "Model", type: "select", currentValue: "mock",
       options: [{ value: "mock", name: "mock/demo" }, { value: "fast", name: "mock/fast" }] },
     { id: "mode", name: "Mode", type: "select", currentValue: "review",
       options: [{ value: "auto", name: "Auto" }, { value: "review", name: "Review" }, { value: "read-only", name: "Read-only" }] },
+    effortOption,
   ];
+  const currentOptions = () =>
+    structuredClone(allOptions.filter((o) => o !== effortOption || allOptions[0].currentValue === "mock"));
 
   async function stream(sid, kind, text, ms = 15) {
     for (const w of text.split(" ")) {
@@ -266,7 +273,7 @@
           update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text",
             text: broken.map((m) => `MCP server '${m.name}' unavailable (could not start: [WinError 2] not found)`).join("; ") } });
         }
-        return setTimeout(() => agentSay({ jsonrpc: "2.0", id, result: { sessionId: sid, configOptions } }), 5);
+        return setTimeout(() => agentSay({ jsonrpc: "2.0", id, result: { sessionId: sid, configOptions: currentOptions() } }), 5);
       }
       case "session/load": {
         window.__shim.loads = (window.__shim.loads ?? 0) + 1;
@@ -277,7 +284,7 @@
           for (const [kind, text] of saved) {
             update(params.sessionId, { sessionUpdate: kind, content: { type: "text", text } });
           }
-          return setTimeout(() => agentSay({ jsonrpc: "2.0", id, result: { configOptions } }), 5);
+          return setTimeout(() => agentSay({ jsonrpc: "2.0", id, result: { configOptions: currentOptions() } }), 5);
         }
         // Like aar for unknown sessions: `{}` instead of null.
         return agentSay({ jsonrpc: "2.0", id, result: {} });
@@ -298,8 +305,8 @@
         window.__shim.closed = [...(window.__shim.closed ?? []), params.sessionId];
         return agentSay({ jsonrpc: "2.0", id, result: {} });
       case "session/set_config_option":
-        for (const o of configOptions) if (o.id === params.configId) o.currentValue = params.value;
-        return agentSay({ jsonrpc: "2.0", id, result: { configOptions } });
+        for (const o of allOptions) if (o.id === params.configId) o.currentValue = params.value;
+        return agentSay({ jsonrpc: "2.0", id, result: { configOptions: currentOptions() } });
       default:
         return agentSay({ jsonrpc: "2.0", id, error: { code: -32601, message: "nope" } });
     }

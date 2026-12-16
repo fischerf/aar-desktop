@@ -10,6 +10,15 @@ Earlier versions: see the [GitHub releases](https://github.com/fischerf/aar-desk
 
 ## [Unreleased]
 
+### Changed
+- **Thoroughness (reasoning effort) in plain words** — ⚙ → General → *This conversation* names the levels
+  (*No thinking*, *Low*, *High*, …) in all three languages. With an aar newer than 0.5.5 the choice lists the levels the
+  model really has, also for OpenAI-compatible servers whose profile sets `reasoning_effort` or `reasoning_levels`.
+
+### Fixed
+- After switching the model in the settings, the other options of the conversation follow at once; the
+  thoroughness choice used to keep the levels of the previous model. A change the agent refuses is reset.
+
 ---
 
 ## [0.1.12] - 2026-12-12
