@@ -18,7 +18,8 @@ Earlier versions: see the [GitHub releases](https://github.com/fischerf/aar-desk
 - **Thoroughness (reasoning effort) in plain words** — ⚙ → General → *This conversation* names the levels
   (*No thinking*, *Low*, *High*, …) in all three languages. The choice lists the levels the model really has and also
   appears for OpenAI-compatible servers whose profile sets `reasoning_effort` or `reasoning_levels`.
-- **Bundled aar 0.5.6.dev0** (development version after 0.5.5): the levels above, and `/effort` typed in the chat.
+- **Bundled aar 0.5.6** ([release notes](https://github.com/fischerf/aar/releases/tag/v0.5.6)): the levels above, and
+  `/effort` typed in the chat.
 
 ### Fixed
 - After switching the model in the settings, the other options of the conversation follow at once; the
