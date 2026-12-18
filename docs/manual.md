@@ -208,7 +208,8 @@ Under ⚙ → *General* → *This conversation* you can choose how Aar works in 
 | **Read only, change nothing** | Aar may look and read, but must not change anything. |
 
 The same section lets you switch the model and, where the model supports it, how much effort it puts into
-reasoning.
+reasoning (*Thoroughness*). The levels depend on the model; a new conversation starts with the model's configured level
+again.
 
 ---
 
