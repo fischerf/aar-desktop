@@ -12,14 +12,16 @@ Earlier versions: see the [GitHub releases](https://github.com/fischerf/aar-desk
 
 ---
 
-## [0.1.13] - 2026-12-17
+## [0.1.13] - 2026-12-18
 
 ### Changed
 - **Thoroughness (reasoning effort) in plain words** — ⚙ → General → *This conversation* names the levels
   (*No thinking*, *Low*, *High*, …) in all three languages. The choice lists the levels the model really has and also
   appears for OpenAI-compatible servers whose profile sets `reasoning_effort` or `reasoning_levels`.
-- **Bundled aar 0.5.6** ([release notes](https://github.com/fischerf/aar/releases/tag/v0.5.6)): the levels above, and
-  `/effort` typed in the chat.
+- **Bundled aar 0.5.6** ([release notes](https://github.com/fischerf/aar/releases/tag/v0.5.6)): the levels above,
+  `/effort` typed in the chat, the full output of a command that ran into its time limit, answers cut off by the
+  token limit of an OpenAI-compatible server are continued, and long tasks are no longer stopped as repetition
+  when scripts only start alike.
 
 ### Fixed
 - After switching the model in the settings, the other options of the conversation follow at once; the
