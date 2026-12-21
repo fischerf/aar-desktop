@@ -252,7 +252,10 @@
             agentInfo: { name: "@agentclientprotocol/claude-agent-acp", title: "Claude Agent", version: "0.113.0" },
             agentCapabilities: { loadSession: true, promptCapabilities: { image: true }, mcpCapabilities: { http: true },
               sessionCapabilities: { list: {}, delete: {}, close: {}, systemPrompt: { mode: { override: {} } } } } } });
-        return agentSay({ jsonrpc: "2.0", id, result: { protocolVersion: 1, agentCapabilities: {} } });
+        return agentSay({ jsonrpc: "2.0", id, result: { protocolVersion: 1, agentCapabilities: {},
+          // An own aar (settings.agentCommand) reports its version, else the bundled one.
+          ...(window.__shimOrigin ? { agentInfo: { name: "aar", title: "Aar Agent",
+            version: settings.agentCommand || !window.__shimOrigin.bundledVersion ? window.__shimOrigin.own : window.__shimOrigin.bundledVersion } } : {}) } });
       case "session/list":
         return agentSay({ jsonrpc: "2.0", id, result: { sessions: [
           { sessionId: "cc-1", cwd: params.cwd, title: "Claude: Ordner aufräumen", updatedAt: new Date(Date.now() - 600_000).toISOString() },
@@ -558,6 +561,12 @@
           return null;
         case "agent_working_dir":
           return "C:\\Users\\Demo";
+        // Which aar runs (agent_process.rs `agent_origin`): the test sets __shimOrigin { own, bundledVersion }.
+        case "agent_origin": {
+          const v = window.__shimOrigin?.bundledVersion ?? "0.5.6";
+          const bundled = !settings.agentCommand && !!v;
+          return { bundled, bundledVersion: v, program: bundled ? "C:\\Aar\\python\\python.exe" : "C:\\Python312\\Scripts\\aar.exe" };
+        }
         case "app_version":
           return "0.1.0";
         case "app_platform":

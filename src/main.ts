@@ -24,6 +24,7 @@ import { HistoryView } from "./history";
 import { DesktopControl } from "./desktop";
 import { Updates } from "./updates";
 import { Safety } from "./safety";
+import { readOrigin, warnOldAar, type AgentOrigin, type OriginHost } from "./origin";
 import { isWindows, loadPlatform } from "./platform";
 import {
   agentName,
@@ -33,6 +34,7 @@ import {
   fillAgentSelect,
   isForeignAgent,
   loginHint,
+  setOwnAar,
   type FoundAgent,
 } from "./agents";
 
@@ -2512,6 +2514,13 @@ async function fillAgentPicker(current: string) {
   showAgentChoice();
 }
 
+/** Which aar the settings start; the picker names an own one with its version. */
+async function loadOrigin(): Promise<AgentOrigin | null> {
+  const origin = await readOrigin();
+  setOwnAar(origin && !origin.bundled ? { program: origin.program, version: foreign() ? "" : client.agentVersion } : null);
+  return origin;
+}
+
 /** Hint, privacy note and the aar-only connection fields for the chosen agent. */
 function showAgentChoice() {
   const id = $<HTMLSelectElement>("set-agent").value;
@@ -2564,6 +2573,7 @@ async function openSettings() {
   await loadAarConfig(loadedSettings.provider);
   // Extensions are aar's: hidden while another agent answers.
   $("tab-extensions").hidden = isForeignAgent(loadedSettings.agent);
+  await loadOrigin();
   void fillAgentPicker(loadedSettings.agent ?? "");
   showTab("general");
   settingsView.hidden = false;
@@ -3051,8 +3061,41 @@ async function startSafetyChecks() {
   await safety.checkIntegrity();
   if (isForeignAgent(uiSettings?.agent ?? "")) return;
   const info = await invoke<AarConfigInfo>("aar_config_info", { configPath: null }).catch(() => null);
-  if (info && !uiSettings?.configSafety) safety.warnConfig(info, !uiSettings?.agentCommand);
+  const origin = await loadOrigin();
+  if (info && !uiSettings?.configSafety) safety.warnConfig(info, origin?.bundled ?? !uiSettings?.agentCommand);
+  if (!origin || origin.bundled) return;
+  // Connected (a cold start can take a while): the version is known, and loading
+  // the last conversation no longer clears the card away.
+  for (let i = 0; i < 60 && !connected; i++) await new Promise((r) => setTimeout(r, 1000));
+  if (connected && !foreign()) warnOldAar(originHost, origin, client.agentVersion);
 }
+
+/** Card "your own aar is outdated". */
+const originHost: OriginHost = {
+  addCard(card) {
+    finishStreaming();
+    messages.appendChild(card);
+    scrollDown(true);
+    if (!expanded) badge.hidden = false;
+  },
+  async useBundled() {
+    const s = await invoke<Settings>("get_settings");
+    // `python -m agent.transports.cli acp` → `acp`: the bundled runtime brings its own `-m`.
+    const agentArgs = [...s.agentArgs];
+    const m = agentArgs.indexOf("-m");
+    if (m >= 0) agentArgs.splice(m, 2);
+    const next: Settings = { ...s, agentCommand: "", agentArgs: agentArgs.length ? agentArgs : ["acp"] };
+    await invoke("save_settings", { settings: next });
+    uiSettings = next;
+    // An open settings form must not bring the old program back when saved.
+    if (loadedSettings) loadedSettings = { ...loadedSettings, agentCommand: "", agentArgs: next.agentArgs };
+    field("set-command").value = "";
+    field("set-args").value = next.agentArgs.join(" ");
+    await restartAgent();
+    await loadOrigin();
+    return client.agentVersion;
+  },
+};
 
 /** New versions: card after the start, switch + rollback in the settings. */
 const updates = new Updates({

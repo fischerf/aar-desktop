@@ -1248,6 +1248,71 @@ await run("light");
   await browser.close();
 }
 
+// An own, outdated aar runs instead of the bundled one: card, honest label, switch.
+for (const mode of ["use", "keep", "missing", "current"]) {
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 400, height: 640 } });
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.addInitScript((mode) => {
+    window.__aarSafetyDelay = 50;
+    window.__shimOrigin = { own: mode === "current" ? "0.5.7.dev0" : "0.4.0", bundledVersion: mode === "missing" ? "" : "0.5.6" };
+  }, mode);
+  await page.addInitScript(shim);
+  if (mode !== "missing") {
+    await page.addInitScript(() => Object.assign(window.__shim.settings, { agentCommand: "aar", agentArgs: ["-m", "agent.transports.cli", "acp"] }));
+  }
+  await page.goto(BASE);
+  const settingsLabel = async () => {
+    await page.evaluate(() => document.querySelector("#btn-settings")?.click());
+    await page.waitForSelector("#settings:not([hidden])");
+    return page.evaluate(() => document.querySelector("#set-agent option")?.textContent ?? "");
+  };
+  if (mode === "current") {
+    await page.waitForFunction(() => document.querySelector("#mascot")?.classList.contains("mood-idle"));
+    await page.waitForTimeout(1500);
+    check(await page.locator(".origin-card").count() === 0, "own aar: no card for a newer one");
+    const label = await settingsLabel();
+    check(label.includes("0.5.7.dev0") && !label.includes("eingebaut"), `own aar: label names it: ${label}`);
+    await browser.close();
+    continue;
+  }
+  await page.waitForSelector(".origin-card", { state: "attached", timeout: 5000 }).catch(() => {});
+  const card = page.locator(".origin-card");
+  const text = (await card.count()) ? await card.textContent() : "";
+  check(text.includes("0.4.0") && text.includes("Scripts\\aar.exe") && text.includes("0.5.4"), `own aar (${mode}): card names version, program and missing protection: ${text}`);
+  await page.mouse.move(330, 580);
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.waitForSelector("#app:not(.collapsed)");
+  await page.screenshot({ path: `${OUT}/origin-${mode}.png` });
+  if (mode === "missing") {
+    await page.click("#btn-origin-download");
+    check(await page.evaluate(() => window.__shim.updatePage) === "list", "no bundled aar: button opens the download page");
+    check((await settingsLabel()).includes("0.4.0"), "no bundled aar: label names the own one");
+  } else if (mode === "keep") {
+    const label = await settingsLabel();
+    check(label.includes("0.4.0") && !label.includes("eingebaut"), `own aar: label is honest: ${label}`);
+    check((await page.innerText("#agent-hint")).includes("Scripts\\aar.exe"), "own aar: hint names the program");
+    await page.screenshot({ path: `${OUT}/origin-settings.png` });
+    await page.click("#btn-settings-cancel");
+    await page.click("#btn-origin-keep");
+    check(await page.evaluate(() => window.__shim.settings.agentCommand) === "aar", "own aar: keep changes nothing");
+    check(await page.evaluate(() => localStorage.getItem("aar-ui:own-aar-seen") !== null), "own aar: not asked again for these versions");
+  } else {
+    await page.click("#btn-origin-use");
+    await page.waitForSelector(".origin-card.resolved", { state: "attached", timeout: 5000 }).catch(() => {});
+    const s = await page.evaluate(() => ({ cmd: window.__shim.settings.agentCommand, args: window.__shim.settings.agentArgs, last: window.__shim.starts.at(-1).agentCommand }));
+    check(s.cmd === "" && s.last === "" && s.args.join(" ") === "acp", `own aar: switched and restarted: ${JSON.stringify(s)}`);
+    check((await card.textContent()).includes("0.5.6"), "own aar: card names the version running now");
+    const label = await settingsLabel();
+    check(label.includes("eingebaut"), `own aar: label says built in again: ${label}`);
+    check((await page.inputValue("#set-command")) === "" && (await page.innerText("#version-info")).includes("aar 0.5.6"), "own aar: field empty, version line shows the bundled aar");
+  }
+  check(!errors.length, `own aar (${mode}): no page errors ${errors.join(" | ")}`);
+  await browser.close();
+}
+
 // Mascot moods sheet.
 {
   const browser = await chromium.launch();

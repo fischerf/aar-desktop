@@ -7,6 +7,7 @@ mod agent_log;
 mod agent_process;
 mod autostart;
 mod desktop_gate;
+mod displays;
 mod odr;
 mod helpers;
 mod files;
@@ -20,6 +21,7 @@ mod setup;
 mod updates;
 
 use agent_process::AgentProcess;
+use displays::{Area, Display, Home};
 use i18n::tr;
 use settings::{Settings, UserMcpServer};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,6 +45,10 @@ struct AppState {
     settings: Mutex<Settings>,
     /// Bottom-right corner of the main window in physical pixels.
     anchor: Mutex<Option<(i32, i32)>>,
+    /// Where the user put it, with the monitor it was on (see `displays.rs`).
+    home: Mutex<Option<Home>>,
+    /// The displays `anchor` belongs to.
+    displays: Mutex<Vec<Display>>,
     /// Hotkey currently registered (so it can be swapped on settings change).
     hotkey: Mutex<Option<Shortcut>>,
     /// Is the chat bubble open (window resizable, size remembered)?
@@ -51,8 +57,9 @@ struct AppState {
     expanded_size: Mutex<(f64, f64)>,
     /// True while the app itself moves/resizes the window.
     adjusting: AtomicBool,
-    /// Linux: GTK applies size and position asynchronously; window events
-    /// before this moment are the app's own and must not move the anchor.
+    /// Window events before this moment are not the user's and must not move the
+    /// anchor: GTK applies size and position asynchronously, and Windows moves
+    /// windows around after a display change.
     settle_until: Mutex<std::time::Instant>,
 }
 
@@ -87,9 +94,6 @@ fn anchor_visible(win: &WebviewWindow, (x, y): (i32, i32)) -> bool {
         .unwrap_or(false)
 }
 
-/// Work-area rectangle `(x, y, width, height)` in physical pixels.
-type Area = (i32, i32, i32, i32);
-
 /// Place a window of `size` so its bottom-right corner is at `anchor`, but
 /// keep it completely inside `area` (shrinking it if the area is smaller).
 /// Returns `(x, y, width, height)`.
@@ -113,8 +117,87 @@ fn work_area_for(win: &WebviewWindow, point: (i32, i32)) -> Option<Area> {
     Some((a.position.x, a.position.y, a.size.width as i32, a.size.height as i32))
 }
 
+/// Did the displays change since the anchor was stored?
+fn displays_changed(win: &WebviewWindow, state: &AppState) -> bool {
+    let now = displays::current(win);
+    !now.is_empty() && now != *state.displays.lock().unwrap()
+}
+
+/// Move the anchor to where it belongs on changed displays. Returns whether it did.
+fn follow_displays(win: &WebviewWindow, state: &AppState) -> bool {
+    let now = displays::current(win);
+    let mut known = state.displays.lock().unwrap();
+    if now.is_empty() || now == *known {
+        return false;
+    }
+    let target = state.home.lock().unwrap().as_ref().and_then(|h| displays::relocate(h, &now));
+    *known = now;
+    if target.is_some() {
+        *state.anchor.lock().unwrap() = target;
+    }
+    target.is_some()
+}
+
+/// Store an anchor the user chose; the same one again keeps the original `home`.
+fn set_anchor(state: &AppState, anchor: (i32, i32)) {
+    let before = state.anchor.lock().unwrap().replace(anchor);
+    if before != Some(anchor) || state.home.lock().unwrap().is_none() {
+        let home = displays::home_at(&state.displays.lock().unwrap(), anchor);
+        *state.home.lock().unwrap() = home;
+    }
+}
+
+/// Put the window back in its place after a display change (main thread only).
+fn reposition(win: &WebviewWindow, state: &AppState) {
+    let size = if state.expanded.load(Ordering::SeqCst) { *state.expanded_size.lock().unwrap() } else { COLLAPSED };
+    let scale = win.scale_factor().ok();
+    let _ = apply_size(win, state, size);
+    // Moved to a monitor with another scaling: once more with the right size.
+    if win.scale_factor().ok() != scale {
+        let _ = apply_size(win, state, size);
+    }
+}
+
+/// Watch the displays and move the mascot along. Polling, because neither tauri
+/// nor tao report changes of resolution, monitors or taskbar.
+fn watch_displays(app: AppHandle) {
+    use std::time::{Duration, Instant};
+    let place_window = |app: &AppHandle| {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(win) = main_window(&handle) {
+                reposition(&win, &handle.state::<AppState>());
+            }
+        });
+    };
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(1));
+        let Some(win) = main_window(&app) else { continue };
+        let state = app.state::<AppState>();
+        if !displays_changed(&win, &state) {
+            continue;
+        }
+        // Resolution, scaling and taskbar change one after the other: wait for the last.
+        let mut seen = displays::current(&win);
+        loop {
+            std::thread::sleep(Duration::from_millis(400));
+            let now = displays::current(&win);
+            if !now.is_empty() && now == seen {
+                break;
+            }
+            seen = now;
+        }
+        *state.settle_until.lock().unwrap() = Instant::now() + Duration::from_secs(1);
+        place_window(&app);
+        // The system may still move windows itself for a moment; ours has the last word.
+        std::thread::sleep(Duration::from_secs(1));
+        place_window(&app);
+    });
+}
+
 /// Resize the window keeping its bottom-right corner (the mascot) in place.
 fn apply_size(win: &WebviewWindow, state: &AppState, logical: (f64, f64)) -> Result<(), String> {
+    let followed = follow_displays(win, state);
     let scale = win.scale_factor().map_err(|e| e.to_string())?;
     let size: PhysicalSize<u32> = LogicalSize::new(logical.0, logical.1).to_physical(scale);
     let anchor = state
@@ -135,7 +218,12 @@ fn apply_size(win: &WebviewWindow, state: &AppState, logical: (f64, f64)) -> Res
         .and_then(|_| win.set_position(PhysicalPosition::new(x, y)))
         .map_err(|e| e.to_string());
     state.adjusting.store(false, Ordering::SeqCst);
-    *state.anchor.lock().unwrap() = Some((x + w, y + h));
+    if followed {
+        // The display change moved it, not the user: `home` stays.
+        *state.anchor.lock().unwrap() = Some((x + w, y + h));
+    } else {
+        set_anchor(state, (x + w, y + h));
+    }
     #[cfg(target_os = "linux")]
     settle_linux(win, state, (x + w, y + h));
     result
@@ -167,23 +255,25 @@ fn settle_linux(win: &WebviewWindow, state: &AppState, anchor: (i32, i32)) {
     });
 }
 
-/// Events caused by the app's own resizing (see `settle_linux`)?
-fn settling(state: &AppState) -> bool {
-    state.adjusting.load(Ordering::SeqCst) || std::time::Instant::now() < *state.settle_until.lock().unwrap()
+/// Events caused by the app's own resizing (see `settle_linux`) or a display change?
+fn settling(win: &WebviewWindow, state: &AppState) -> bool {
+    state.adjusting.load(Ordering::SeqCst)
+        || std::time::Instant::now() < *state.settle_until.lock().unwrap()
+        || displays_changed(win, state)
 }
 
 fn remember_anchor(win: &WebviewWindow, state: &AppState) {
-    if settling(state) {
+    if settling(win, state) {
         return;
     }
     if let (Ok(pos), Ok(size)) = (win.outer_position(), win.outer_size()) {
-        *state.anchor.lock().unwrap() = Some((pos.x + size.width as i32, pos.y + size.height as i32));
+        set_anchor(state, (pos.x + size.width as i32, pos.y + size.height as i32));
     }
 }
 
 /// While expanded, remember the size the user resized the window to.
 fn remember_expanded_size(win: &WebviewWindow, state: &AppState, size: PhysicalSize<u32>) {
-    if !state.expanded.load(Ordering::SeqCst) || settling(state) {
+    if !state.expanded.load(Ordering::SeqCst) || settling(win, state) {
         return;
     }
     if let Ok(scale) = win.scale_factor() {
@@ -343,6 +433,12 @@ fn agent_stderr_since(proc_: State<AgentProcess>, mark: u64) -> String {
 
 /// Context size the running aar got from its own OpenAI-compatible server
 /// (settings: "from the server: N" or the hint that none is known).
+#[tauri::command]
+fn agent_origin(app: AppHandle, state: State<AppState>) -> agent_process::AgentOrigin {
+    let command = state.settings.lock().unwrap().agent_command.clone();
+    agent_process::agent_origin(&app, &command)
+}
+
 #[tauri::command]
 fn agent_server_context(proc_: State<AgentProcess>) -> Option<agent_process::ServerContext> {
     proc_.server_context()
@@ -1140,6 +1236,8 @@ pub fn run() {
             app.manage(AppState {
                 settings: Mutex::new(settings),
                 anchor: Mutex::new(anchor),
+                home: Mutex::new(None),
+                displays: Mutex::new(Vec::new()),
                 hotkey: Mutex::new(None),
                 expanded: AtomicBool::new(false),
                 expanded_size: Mutex::new(expanded_size),
@@ -1225,6 +1323,7 @@ pub fn run() {
                 }
                 apply_size(&win, &state, COLLAPSED)?;
                 win.show()?;
+                watch_displays(handle.clone());
             }
             Ok(())
         })
@@ -1258,6 +1357,7 @@ pub fn run() {
             agent_stderr,
             agent_stderr_mark,
             agent_stderr_since,
+            agent_origin,
             agent_server_context,
             agent_working_dir,
             agent_mcp_servers,

@@ -9,12 +9,15 @@ import { strings } from "./i18n";
 const t = strings({
   de: {
     aar: "Aar (eingebaut, empfohlen)",
+    aarOwn: "Aar (eigenes Programm)",
+    aarOwnVersion: "Aar (eigenes Programm, {version})",
     custom: "Eigenes ACP-Programm …",
     needsSetup: "wird beim Speichern eingerichtet",
     notFound: "nicht gefunden",
     found: "Gefunden: {program}",
     customHint: "Das Programm muss ACP über stdio sprechen.",
     aarHint: "Aar mit dem unten eingestellten Sprachmodell.",
+    aarOwnHint: "Es läuft {program}, nicht das mitgelieferte aar.",
     note: "☁ {name} schickt deine Nachrichten und alles, was es liest (Fenster, Dateien, Webseiten), an seinen Anbieter. Anmeldung, Modell und Kosten regelst du in {name} selbst. Sprachmodell-Einstellungen und Erweiterungen gelten nur für Aar; Werkzeuge, Desktop-Steuerung und Fotos bekommt {name} trotzdem.",
     noteCustom: "Sprachmodell-Einstellungen und Erweiterungen gelten nur für Aar; Werkzeuge, Desktop-Steuerung und Fotos bekommt das Programm über ACP.",
     installing: "Richte {name} ein …",
@@ -27,12 +30,15 @@ const t = strings({
   },
   en: {
     aar: "Aar (built in, recommended)",
+    aarOwn: "Aar (own program)",
+    aarOwnVersion: "Aar (own program, {version})",
     custom: "Own ACP program …",
     needsSetup: "set up when saving",
     notFound: "not found",
     found: "Found: {program}",
     customHint: "The program must speak ACP over stdio.",
     aarHint: "Aar with the language model set below.",
+    aarOwnHint: "{program} is running, not the included aar.",
     note: "☁ {name} sends your messages and everything it reads (windows, files, web pages) to its provider. You manage sign-in, model and costs in {name} itself. Language model settings and extensions only apply to Aar; {name} still gets the tools, desktop control and photos.",
     noteCustom: "Language model settings and extensions only apply to Aar; the program gets the tools, desktop control and photos via ACP.",
     installing: "Setting up {name} …",
@@ -45,12 +51,15 @@ const t = strings({
   },
   zh: {
     aar: "Aar（内置，推荐）",
+    aarOwn: "Aar（自己的程序）",
+    aarOwnVersion: "Aar（自己的程序，{version}）",
     custom: "自定义 ACP 程序 …",
     needsSetup: "保存时设置",
     notFound: "未找到",
     found: "已找到：{program}",
     customHint: "该程序必须通过 stdio 使用 ACP。",
     aarHint: "Aar 使用下方设置的语言模型。",
+    aarOwnHint: "正在运行的是 {program}，而不是随附的 aar。",
     note: "☁ {name} 会把你的消息以及它读取的所有内容（窗口、文件、网页）发送给其提供商。登录、模型和费用请在 {name} 中自行管理。语言模型设置和扩展只适用于 Aar；{name} 仍可使用工具、桌面控制和照片。",
     noteCustom: "语言模型设置和扩展只适用于 Aar；该程序通过 ACP 获得工具、桌面控制和照片。",
     installing: "正在设置 {name} …",
@@ -82,6 +91,18 @@ export interface HelperResult {
 
 /** Another agent than aar ("" and "aar" = aar). */
 export const isForeignAgent = (id: string | undefined) => !!id && id !== "aar";
+
+/** The user's own aar that runs instead of the bundled one (null = bundled). */
+let ownAar: { program: string; version: string } | null = null;
+
+export function setOwnAar(own: typeof ownAar) {
+  ownAar = own;
+}
+
+function aarLabel(): string {
+  if (!ownAar) return t("aar");
+  return ownAar.version ? t("aarOwnVersion", { version: ownAar.version }) : t("aarOwn");
+}
 
 let cache: Promise<FoundAgent[]> | null = null;
 
@@ -136,7 +157,7 @@ export function fillAgentSelect(sel: HTMLSelectElement, found: FoundAgent[], cur
     o.textContent = text;
     sel.appendChild(o);
   };
-  add("", t("aar"));
+  add("", aarLabel());
   for (const a of found) add(a.id, a.needsAdapter ? `${a.name} (${t("needsSetup")})` : a.name);
   if (isForeignAgent(current) && current !== "custom" && !found.some((a) => a.id === current)) {
     add(current, searching ? `${current} …` : `${current} (${t("notFound")})`);
@@ -147,7 +168,9 @@ export function fillAgentSelect(sel: HTMLSelectElement, found: FoundAgent[], cur
 
 /** Hint + privacy note for the chosen agent. */
 export function describeAgent(id: string, found: FoundAgent[], searching = false): { hint: string; note: string } {
-  if (!isForeignAgent(id)) return { hint: t("aarHint"), note: "" };
+  if (!isForeignAgent(id)) {
+    return { hint: ownAar?.program ? `${t("aarHint")} ${t("aarOwnHint", { program: ownAar.program })}` : t("aarHint"), note: "" };
+  }
   if (id === "custom") return { hint: t("customHint"), note: t("noteCustom") };
   const a = found.find((x) => x.id === id);
   if (!a) return { hint: searching ? "" : t("notFound"), note: "" };

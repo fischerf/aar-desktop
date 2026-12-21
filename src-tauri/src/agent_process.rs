@@ -314,6 +314,41 @@ pub fn resolve_agent(app: &AppHandle, command: &str) -> Result<(PathBuf, Vec<Str
     resolve_program(command).map(|p| (p, vec![]))
 }
 
+/// Which aar the settings start, for the agent picker and the "outdated" card.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentOrigin {
+    pub bundled: bool,
+    /// Version of the bundled aar (empty = this copy has no runtime).
+    pub bundled_version: String,
+    /// Program that gets started (empty = none found).
+    pub program: String,
+}
+
+pub fn agent_origin(app: &AppHandle, command: &str) -> AgentOrigin {
+    let resolved = resolve_agent(app, command).ok();
+    AgentOrigin {
+        bundled: resolved.as_ref().is_some_and(|(_, prefix)| !prefix.is_empty()),
+        bundled_version: app.path().resource_dir().ok().and_then(|d| bundled_aar_version(&d)).unwrap_or_default(),
+        program: resolved.map(|(p, _)| p.to_string_lossy().into_owned()).unwrap_or_default(),
+    }
+}
+
+/// Version of the aar in the bundled runtime, from its `aar_agent-<version>.dist-info`.
+fn bundled_aar_version(resource_dir: &Path) -> Option<String> {
+    bundled_python(resource_dir)?;
+    let python = resource_dir.join("python");
+    // Windows: Lib\site-packages; Linux: lib/python3.13/site-packages.
+    let mut sites = vec![python.join("Lib").join("site-packages")];
+    if let Ok(entries) = std::fs::read_dir(python.join("lib")) {
+        sites.extend(entries.flatten().map(|e| e.path().join("site-packages")));
+    }
+    sites.iter().filter_map(|s| std::fs::read_dir(s).ok()).flat_map(|d| d.flatten()).find_map(|e| {
+        let name = e.file_name().to_string_lossy().into_owned();
+        Some(name.strip_prefix("aar_agent-")?.strip_suffix(".dist-info")?.to_string())
+    })
+}
+
 /// Find the agent executable ourselves instead of leaving it to `CreateProcess`.
 ///
 /// Windows searches the *calling program's directory* before `PATH`, so a bare
@@ -818,6 +853,23 @@ mod tests {
         let want = dirs.state.join("memory").join("memory.jsonl").to_string_lossy().into_owned();
         assert_eq!(dirs.expand("memory", "{state}\\memory.jsonl"), want);
         assert_eq!(dirs.expand("memory", "{state}/memory.jsonl"), want);
+        std::fs::remove_dir_all(base).ok();
+    }
+
+    #[test]
+    fn reads_the_version_of_the_bundled_aar() {
+        let base = std::env::temp_dir().join(format!("aar-ui-origin-{}", std::process::id()));
+        let exe = base.join("python").join(if cfg!(windows) { "python.exe" } else { "bin/python3" });
+        for site in ["Lib/site-packages", "lib/python3.13/site-packages"] {
+            std::fs::remove_dir_all(&base).ok();
+            let site = base.join("python").join(site);
+            std::fs::create_dir_all(site.join("aar_agent-0.5.6.dist-info")).unwrap();
+            std::fs::create_dir_all(site.join("anthropic-2.22.0.dist-info")).unwrap();
+            assert_eq!(bundled_aar_version(&base), None, "no python, no runtime");
+            std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+            std::fs::write(&exe, b"x").unwrap();
+            assert_eq!(bundled_aar_version(&base).as_deref(), Some("0.5.6"));
+        }
         std::fs::remove_dir_all(base).ok();
     }
 
