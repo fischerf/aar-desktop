@@ -10,6 +10,10 @@ Earlier versions: see the [GitHub releases](https://github.com/fischerf/aar-desk
 
 ## [Unreleased]
 
+---
+
+## [0.1.14] - 2026-12-21
+
 ### Added
 - **Notice when an old aar of your own is running** instead of the included one (which is the only one updates of Aar
   Desktop renew): *Use the included one* switches over. A copy without an included aar points to the installer.
