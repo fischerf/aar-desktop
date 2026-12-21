@@ -314,6 +314,9 @@ async function run(colorScheme) {
   const grantRow = await page.locator("#grant-list .grant").first().innerText();
   check(grantRow.includes("Klicken") && grantRow.includes("immer"), `grant listed: ${grantRow.replace(/\s+/g, " ")}`);
   await page.screenshot({ path: `${OUT}/grants-${colorScheme}.png` });
+  const cornerGap = await page.evaluate(() =>
+    document.querySelector("#bubble").getBoundingClientRect().bottom - document.querySelector("#settings").getBoundingClientRect().bottom);
+  check(cornerGap >= 10, `settings scrollbar ends above the rounded corner (${cornerGap} px)`);
   await page.click("#grant-list .grant button");
   await page.waitForFunction(() => window.__shim.settings.allowedTools.length === 0);
   check((await page.innerText("#grant-list")).includes("Aar fragt vor jeder Änderung"), "revoked: list empty");

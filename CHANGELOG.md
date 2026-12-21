@@ -10,6 +10,10 @@ Earlier versions: see the [GitHub releases](https://github.com/fischerf/aar-desk
 
 ## [Unreleased]
 
+### Fixed
+- The scrollbar in the settings, the setup and the conversation list no longer sticks out of the rounded corner, and
+  the buttons below stay in place when you scroll to the end.
+
 ---
 
 ## [0.1.14] - 2026-12-21

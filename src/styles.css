@@ -379,7 +379,9 @@ button { font: inherit; color: inherit; }
 
 /* ---------------------------------------------------------------- settings */
 
-#settings { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 12px 14px; user-select: text; scrollbar-width: thin; }
+/* The panels stop 10px above the edge: the scrollbar would stick out of the rounded corner. */
+#settings, #setup, #history { margin-bottom: 10px; padding: 12px 14px 2px; }
+#settings { flex: 1; overflow-y: auto; overflow-x: hidden; user-select: text; scrollbar-width: thin; }
 #settings h2 { font-size: 15px; margin: 0 0 10px; }
 #settings label { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 10px; }
 #settings label[hidden], #settings .notice[hidden] { display: none; }
@@ -411,12 +413,11 @@ button { font: inherit; color: inherit; }
   gap: 8px;
   justify-content: flex-end;
   position: sticky;
-  bottom: -12px;
+  bottom: -2px;
   margin: 0 -14px;
-  padding: 10px 14px 12px;
+  padding: 10px 14px 2px;
   background: var(--bg);
   border-top: 1px solid var(--border);
-  border-radius: 0 0 var(--radius) var(--radius);
 }
 .settings-error { color: var(--danger); font-size: 12.5px; min-height: 1em; margin: 4px 0; }
 .settings-foot { text-align: center; margin-top: 8px; }
@@ -472,7 +473,7 @@ button { font: inherit; color: inherit; }
 
 /* ------------------------------------------------------------ setup wizard */
 
-#setup { flex: 1; overflow-y: auto; padding: 12px 14px; user-select: text; scrollbar-width: thin; }
+#setup { flex: 1; overflow-y: auto; user-select: text; scrollbar-width: thin; }
 #setup h2 { font-size: 15px; margin: 0 0 6px; }
 #setup .hint { font-size: 12.5px; color: var(--muted); margin: 0 0 10px; }
 #setup .hint.ok { color: var(--ok); }
@@ -563,7 +564,7 @@ html:not([data-os="windows"]) .win-only, html:not([data-os="linux"]) .linux-only
 
 /* ------------------------------------------------------ conversation list */
 
-#history { flex: 1; overflow-y: auto; padding: 12px 14px; scrollbar-width: thin; display: flex; flex-direction: column; }
+#history { flex: 1; overflow-y: auto; scrollbar-width: thin; display: flex; flex-direction: column; }
 #history[hidden] { display: none; }
 #history h2 { font-size: 15px; margin: 0 0 6px; }
 #history .hint { font-size: 12.5px; color: var(--muted); margin: 0 0 10px; }
