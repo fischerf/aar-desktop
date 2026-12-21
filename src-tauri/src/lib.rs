@@ -434,6 +434,12 @@ fn agent_stderr_since(proc_: State<AgentProcess>, mark: u64) -> String {
 /// Context size the running aar got from its own OpenAI-compatible server
 /// (settings: "from the server: N" or the hint that none is known).
 #[tauri::command]
+fn agent_origin(app: AppHandle, state: State<AppState>) -> agent_process::AgentOrigin {
+    let command = state.settings.lock().unwrap().agent_command.clone();
+    agent_process::agent_origin(&app, &command)
+}
+
+#[tauri::command]
 fn agent_server_context(proc_: State<AgentProcess>) -> Option<agent_process::ServerContext> {
     proc_.server_context()
 }
@@ -1351,6 +1357,7 @@ pub fn run() {
             agent_stderr,
             agent_stderr_mark,
             agent_stderr_since,
+            agent_origin,
             agent_server_context,
             agent_working_dir,
             agent_mcp_servers,

@@ -10,6 +10,14 @@ Earlier versions: see the [GitHub releases](https://github.com/fischerf/aar-desk
 
 ## [Unreleased]
 
+### Added
+- **Notice when an old aar of your own is running** instead of the included one (which is the only one updates of Aar
+  Desktop renew): *Use the included one* switches over. A copy without an included aar points to the installer.
+
+### Changed
+- ⚙ → General → *Who answers?* only says “built in” when the included aar really runs; otherwise it names your own
+  program and its version.
+
 ### Fixed
 - Aar moves along when the displays change – new resolution or scaling, a monitor plugged in or out, the taskbar
   moved. It keeps its distance to the edges of its monitor and returns to its old place when the change is undone.
