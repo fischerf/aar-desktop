@@ -10,6 +10,10 @@ Earlier versions: see the [GitHub releases](https://github.com/fischerf/aar-desk
 
 ## [Unreleased]
 
+### Fixed
+- Aar moves along when the displays change – new resolution or scaling, a monitor plugged in or out, the taskbar
+  moved. It keeps its distance to the edges of its monitor and returns to its old place when the change is undone.
+
 ---
 
 ## [0.1.13] - 2026-12-18
