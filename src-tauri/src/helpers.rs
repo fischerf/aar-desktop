@@ -23,6 +23,7 @@ const FILES: &[(&str, &str)] = &[
     ("_site.py", include_str!("../../python/aar_desktop/_site.py")),
     ("boot.py", include_str!("../../python/aar_desktop/boot.py")),
     ("ext.py", include_str!("../../python/aar_desktop/ext.py")),
+    ("gpu.py", include_str!("../../python/aar_desktop/gpu.py")),
     ("mcp.py", include_str!("../../python/aar_desktop/mcp.py")),
     ("node.py", include_str!("../../python/aar_desktop/node.py")),
     ("photos.py", include_str!("../../python/aar_desktop/photos.py")),

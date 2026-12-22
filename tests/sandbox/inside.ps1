@@ -175,6 +175,11 @@ Result "playwright-mcp drives Edge" ($LASTEXITCODE -eq 0 -and $mp -match "Exampl
 # Ollama (sandbox gateway), search them through the photos MCP server.
 $imp = & $py -c "import PIL, pillow_heif; print(PIL.__version__, pillow_heif.__version__)" 2>&1
 Result "photo libraries (Pillow, HEIC)" ($LASTEXITCODE -eq 0) "$imp"
+# Indexer against a fake model server (waiting for the chat, OpenAI-compatible server, ...).
+& $py "$in\test_photos.py" *> "$out\photos_unittest.txt"
+Result "photo indexer unit tests" ($LASTEXITCODE -eq 0) ((Get-Content "$out\photos_unittest.txt" | Select-Object -Last 1) -join "")
+$load = & $py -c "from aar_desktop import gpu; g = gpu.GpuLoad('0x00000000_0x00000000'); print('counters', len(g._samples()), 'load', g.percent())" 2>&1
+Result "graphics card load readable" ($LASTEXITCODE -eq 0) "$load"
 $photoDir = Join-Path $env:USERPROFILE "Pictures\Testfotos"
 New-Item -ItemType Directory -Force "$photoDir\Urlaub" | Out-Null
 # Test photos come from the host (E:\Windows_Sandbox\photos, staged by run.ps1):

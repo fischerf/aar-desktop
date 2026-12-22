@@ -14,8 +14,17 @@ const t = strings({
     remove: "Entfernen",
     photosIn: "{n} Fotos",
     missing: "Ordner nicht gefunden",
-    modelAuto: "Wie das Chat-Modell ({model})",
-    modelAutoNone: "Wie das Chat-Modell",
+    modelAuto: "Modell aus „Allgemein“ ({model})",
+    modelAutoNone: "Modell aus „Allgemein“",
+    noteSame: "Dasselbe Modell wie im Chat: kein zusätzlicher Speicher nötig. Es muss Bilder verstehen; das prüft Aar beim Start.",
+    noteShared: "⏳ Chat und Fotos teilen sich die Grafikkarte. Aar beschreibt Fotos deshalb nur, wenn du gerade nicht chattest und kein anderes Programm die Karte stark nutzt.",
+    noteSeparate: "Dieses Modell braucht zusätzlich zum Chat-Modell Grafikspeicher. Reicht der nicht, dauern die Beschreibungen länger, und die nächste Antwort im Chat kommt später, weil das Chat-Modell neu laden muss. Mit dem Modell aus „Allgemein“ passiert das nicht.",
+    noteFree: "Der Chat läuft nicht auf der Grafikkarte dieses PCs, die Fotos stören ihn also nicht. Aar wartet nur, wenn andere Programme die Karte stark nutzen.",
+    noteNetwork: "Dieses Modell läuft nicht auf diesem PC, sondern auf deinem Server {server}. Aar schickt die Fotos zum Beschreiben dorthin.",
+    waitingChat: "Wartet, bis der Chat fertig ist … {done} von {total}",
+    waitingGpu: "Wartet, weil ein anderes Programm die Grafikkarte nutzt … {done} von {total}",
+    noVision: "{model} versteht keine Bilder. Wähle ein anderes Modell.",
+    unreachable: "Der Modell-Server antwortet nicht. Läuft er?",
     noteQwen: "Genauere Beschreibungen; braucht etwa 6 GB Arbeitsspeicher.",
     noteMoondream: "Sehr klein und schnell; einfachere Beschreibungen.",
     noGpuTag: "gut ohne Grafikkarte",
@@ -28,13 +37,14 @@ const t = strings({
     cancel: "Abbrechen",
     needsDownload: "Dieses Modell ist noch nicht auf diesem PC.",
     cpuNote: "Dieser PC hat keine passende Grafikkarte: Der Prozessor beschreibt die Fotos, das dauert pro Foto deutlich länger.",
+    cpuStart: "💡 Solange Aar die Fotos beschreibt, ist der Prozessor stark ausgelastet: Der PC kann langsamer werden und der Lüfter lauter. Am besten startest du, wenn du den PC gerade nicht brauchst, einen Laptop am Netzteil. Du kannst jederzeit anhalten und später weitermachen.",
     statusLine: "{indexed} von {photos} Fotos beschrieben",
     pending: "{n} neu oder geändert",
     errors: "{n} ließen sich nicht lesen",
     skipped: "{n} sehr kleine Bilder (Icons, Sprites unter 64 px) übersprungen",
     pruned: "Index der entfernten Ordner gelöscht ({n} Einträge).",
     running: "Beschreibe Fotos … {done} von {total}",
-    estimate: "Dauer etwa {minutes} Min. (ca. {per} s pro Foto, Antworten im Chat können solange langsamer sein).",
+    estimate: "Dauer etwa {minutes} Min. (ca. {per} s pro Foto).",
     start: "Fotos jetzt beschreiben",
     stop: "Anhalten",
     clear: "Index löschen",
@@ -54,8 +64,17 @@ const t = strings({
     remove: "Remove",
     photosIn: "{n} photos",
     missing: "Folder not found",
-    modelAuto: "Same as the chat model ({model})",
-    modelAutoNone: "Same as the chat model",
+    modelAuto: "Model from “General” ({model})",
+    modelAutoNone: "Model from “General”",
+    noteSame: "The same model as in the chat: needs no extra memory. It must understand images; Aar checks that at the start.",
+    noteShared: "⏳ Chat and photos share the graphics card. So Aar only describes photos while you are not chatting and no other program is using the card heavily.",
+    noteSeparate: "This model needs graphics memory on top of the chat model. If there is not enough, descriptions take longer and the next chat answer comes later, because the chat model has to load again. This does not happen with the model from “General”.",
+    noteFree: "The chat does not run on this PC's graphics card, so the photos do not disturb it. Aar only waits while other programs use the card heavily.",
+    noteNetwork: "This model does not run on this PC but on your server {server}. Aar sends the photos there to describe them.",
+    waitingChat: "Waiting until the chat is finished … {done} of {total}",
+    waitingGpu: "Waiting because another program is using the graphics card … {done} of {total}",
+    noVision: "{model} does not understand images. Choose another model.",
+    unreachable: "The model server does not answer. Is it running?",
     noteQwen: "More accurate descriptions; needs about 6 GB of memory.",
     noteMoondream: "Very small and fast; simpler descriptions.",
     noGpuTag: "good without a graphics card",
@@ -68,13 +87,14 @@ const t = strings({
     cancel: "Cancel",
     needsDownload: "This model is not on this PC yet.",
     cpuNote: "This PC has no suitable graphics card: the processor describes the photos, which takes much longer per photo.",
+    cpuStart: "💡 While Aar describes the photos, the processor is very busy: the PC may become slower and the fan louder. It is best to start when you do not need the PC, with a laptop plugged in. You can pause at any time and continue later.",
     statusLine: "{indexed} of {photos} photos described",
     pending: "{n} new or changed",
     errors: "{n} could not be read",
     skipped: "{n} very small images (icons, sprites under 64 px) skipped",
     pruned: "Index of the removed folders deleted ({n} entries).",
     running: "Describing photos … {done} of {total}",
-    estimate: "Takes about {minutes} min (about {per} s per photo; chat answers may be slower meanwhile).",
+    estimate: "Takes about {minutes} min (about {per} s per photo).",
     start: "Describe photos now",
     stop: "Pause",
     clear: "Delete index",
@@ -94,8 +114,17 @@ const t = strings({
     remove: "移除",
     photosIn: "{n} 张照片",
     missing: "找不到文件夹",
-    modelAuto: "与聊天模型相同（{model}）",
-    modelAutoNone: "与聊天模型相同",
+    modelAuto: "“常规”中的模型（{model}）",
+    modelAutoNone: "“常规”中的模型",
+    noteSame: "与聊天使用同一个模型：不需要额外内存。它必须能理解图像，Aar 会在开始时检查。",
+    noteShared: "⏳ 聊天和照片共用显卡。因此，只有在你没有聊天、也没有其他程序大量占用显卡时，Aar 才会描述照片。",
+    noteSeparate: "此模型除聊天模型外还需要额外的显存。如果显存不足，描述会变慢，下一次聊天回答也会延迟，因为聊天模型需要重新加载。使用“常规”中的模型则不会这样。",
+    noteFree: "聊天不使用这台电脑的显卡，因此照片不会影响聊天。只有其他程序大量占用显卡时，Aar 才会等待。",
+    noteNetwork: "此模型不在这台电脑上运行，而是在你的服务器 {server} 上运行。Aar 会把照片发送到那里进行描述。",
+    waitingChat: "等待聊天结束… {done} / {total}",
+    waitingGpu: "其他程序正在使用显卡，等待中… {done} / {total}",
+    noVision: "{model} 无法理解图像。请选择其他模型。",
+    unreachable: "模型服务器没有响应。它在运行吗？",
     noteQwen: "描述更准确；需要约 6 GB 内存。",
     noteMoondream: "非常小巧快速；描述较简单。",
     noGpuTag: "无显卡也适用",
@@ -108,13 +137,14 @@ const t = strings({
     cancel: "取消",
     needsDownload: "此模型尚未下载到这台电脑。",
     cpuNote: "这台电脑没有合适的显卡：将由处理器描述照片，每张照片耗时会长得多。",
+    cpuStart: "💡 Aar 描述照片时，处理器负载会很高：电脑可能变慢，风扇声音可能变大。最好在不使用电脑时开始，笔记本电脑请接通电源。你可以随时暂停，以后再继续。",
     statusLine: "已描述 {indexed} / {photos} 张照片",
     pending: "{n} 张新增或已更改",
     errors: "{n} 张无法读取",
     skipped: "已跳过 {n} 张很小的图片（小于 64 像素的图标、精灵图）",
     pruned: "已删除被移除文件夹的索引（{n} 条）。",
     running: "正在描述照片… {done} / {total}",
-    estimate: "大约需要 {minutes} 分钟（每张约 {per} 秒，期间聊天回答可能变慢）。",
+    estimate: "大约需要 {minutes} 分钟（每张约 {per} 秒）。",
     start: "立即描述照片",
     stop: "暂停",
     clear: "删除索引",
@@ -146,8 +176,17 @@ interface PhotoStatus {
   errors: number;
   skipped?: number;
   running: boolean;
-  progress: { done?: number; total?: number; current?: string; error?: string; stopped?: boolean; finished?: number };
+  progress: { done?: number; total?: number; current?: string; error?: string; errorCode?: string; waiting?: string; stopped?: boolean; finished?: number };
   model: string;
+  /** The model from the General tab ("" = none that may see the photos). */
+  chatModel?: string;
+  /** The chat model answers on the same computer. */
+  shared?: boolean;
+  /** Another model than the chat's (needs memory of its own). */
+  separate?: boolean;
+  /** Where the server of the photo model runs. */
+  place?: "pc" | "network" | "internet";
+  server?: string;
   modelProblem: string | null;
 }
 
@@ -328,7 +367,7 @@ export class PhotosView {
     lab.appendChild(document.createTextNode(t("modelLabel")));
     const sel = el("select");
     sel.id = "photo-model";
-    const auto = el("option", "", st?.model && !this.model ? t("modelAuto", { model: st.model }) : t("modelAutoNone"));
+    const auto = el("option", "", st?.chatModel ? t("modelAuto", { model: st.chatModel }) : t("modelAutoNone"));
     auto.value = "";
     sel.appendChild(auto);
     for (const m of PHOTO_MODELS) {
@@ -355,6 +394,16 @@ export class PhotosView {
     const chosen = PHOTO_MODELS.find((m) => m.id === sel.value);
     const missing = !!chosen && !this.present(chosen.id);
     if (chosen) host.appendChild(el("p", "hint", missing ? `${t(chosen.note)} ${t("needsDownload")}` : t(chosen.note)));
+    if (!this.model && st?.model) host.appendChild(el("p", "hint", t("noteSame")));
+    if (st?.model && !missing) {
+      if (st.place && st.place !== "pc") host.appendChild(el("p", "notice warn", t("noteNetwork", { server: st.server ?? "" })));
+      if (st.shared && !this.noGpu) {
+        if (st.separate) host.appendChild(el("p", "notice warn photo-separate", t("noteSeparate")));
+        host.appendChild(el("p", "hint photo-shared", t("noteShared")));
+      } else if (st.shared === false && st.place === "pc" && !this.noGpu) {
+        host.appendChild(el("p", "hint photo-free", t("noteFree")));
+      }
+    }
     if (this.noGpu && (chosen || !this.model)) host.appendChild(el("p", "hint", t("cpuNote")));
     if (this.pull) {
       host.appendChild(el("p", "hint", this.pull.text));
@@ -381,10 +430,14 @@ export class PhotosView {
       }
       if (st.skipped) lines.push({ text: t("skipped", { n: st.skipped }) });
       if (st.errors) lines.push({ text: t("errors", { n: st.errors }) });
-      if (!st.running && p.error) lines.push({ text: p.error, tone: "bad" });
+      if (!st.running && p.error) {
+        const known = p.errorCode === "no-vision" ? t("noVision", { model: st.model }) : p.errorCode === "unreachable" ? t("unreachable") : "";
+        lines.push({ text: known ? `${known} (${p.error})` : p.error, tone: "bad" });
+      }
       for (const l of lines) host.appendChild(el("p", `hint ${l.tone ?? ""}`, l.text));
       if (st.running) {
-        host.appendChild(el("p", "hint", t("running", { done: p.done ?? 0, total: p.total ?? 0 })));
+        const key = p.waiting === "chat" ? "waitingChat" : p.waiting === "gpu" ? "waitingGpu" : "running";
+        host.appendChild(el("p", "hint photo-progress", t(key, { done: p.done ?? 0, total: p.total ?? 0 })));
         const bar = el("progress");
         bar.max = Math.max(1, p.total ?? 1);
         bar.value = p.done ?? 0;
@@ -393,6 +446,11 @@ export class PhotosView {
       }
     }
     if (this.note) host.appendChild(el("p", `hint ${this.note.tone}`, this.note.text));
+
+    // Before the start: without a graphics card the whole PC feels it.
+    if (this.noGpu && st && !st.running && st.pending && !st.modelProblem && !missing && st.place === "pc") {
+      host.appendChild(el("p", "notice warn photo-cpu-start", t("cpuStart")));
+    }
 
     // Actions
     const actions = el("div", "addon-actions photo-actions");

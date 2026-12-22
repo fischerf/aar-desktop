@@ -595,6 +595,13 @@ fn photos_index_stop(app: AppHandle) -> Result<(), String> {
     photos::index_stop(&app)
 }
 
+/// An answer starts or has ended: photos wait while the chat uses this PC's model.
+#[tauri::command]
+fn photos_chat_busy(app: AppHandle, state: State<AppState>, busy: bool) {
+    let s = state.settings.lock().unwrap().clone();
+    photos::chat_busy(&app, &s, busy);
+}
+
 #[tauri::command]
 async fn photos_clear(app: AppHandle) -> Result<(), String> {
     blocking(move || photos::clear(&app)).await?
@@ -610,8 +617,7 @@ fn photo_thumb(app: AppHandle, path: String) -> Option<String> {
 async fn photo_models(app: AppHandle) -> Result<photos::VisionModels, String> {
     let s = app.state::<AppState>().settings.lock().unwrap().clone();
     blocking(move || {
-        let url = photos::resolve_llm(&app, &s).map(|(u, _)| u).unwrap_or_else(|_| "http://localhost:11434".into());
-        photos::vision_models(&url)
+        photos::vision_models(&photos::ollama_url(&app, &s))
     })
     .await
 }
@@ -1390,6 +1396,7 @@ pub fn run() {
             photos_status,
             photos_index_start,
             photos_index_stop,
+            photos_chat_busy,
             photos_clear,
             photo_thumb,
             photo_models,

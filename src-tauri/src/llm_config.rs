@@ -22,6 +22,9 @@ pub struct Profile {
     pub base_url: String,
     /// Context size in tokens (`context_window`, else Ollama's `extra.num_ctx`; 0 = unknown).
     pub context_window: u64,
+    /// Key of the profile (for the photo search; never sent to the frontend).
+    #[serde(skip)]
+    pub api_key: String,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -76,7 +79,7 @@ fn profile_from(key: &str, v: &Value) -> Profile {
         .filter(|n| *n > 0)
         .or_else(|| v.get("extra").and_then(|e| e.get("num_ctx")).and_then(Value::as_u64))
         .unwrap_or(0);
-    Profile { key: key.to_string(), kind: s("name"), model: s("model"), base_url: s("base_url"), context_window }
+    Profile { key: key.to_string(), kind: s("name"), model: s("model"), base_url: s("base_url"), context_window, api_key: s("api_key") }
 }
 
 pub fn read_aar_config(path: &Path) -> AarConfigInfo {
@@ -126,6 +129,39 @@ pub struct EndpointCheck {
     pub models: Vec<String>,
     /// Context size the server reports for the model (tokens; 0 = unknown).
     pub context_window: u64,
+}
+
+/// Where a model server runs, as far as its address tells.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ServerPlace {
+    /// This computer.
+    Pc,
+    /// Another computer in the user's own network.
+    Network,
+    Internet,
+}
+
+pub fn server_place(url: &str) -> ServerPlace {
+    let Ok((_, host, _)) = parse_url(url) else { return ServerPlace::Internet };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let local = |yes: bool| if yes { ServerPlace::Network } else { ServerPlace::Internet };
+    match host.parse::<std::net::IpAddr>() {
+        Ok(ip) if ip.is_loopback() || ip.is_unspecified() => ServerPlace::Pc,
+        Ok(std::net::IpAddr::V4(ip)) => local(ip.is_private() || ip.is_link_local()),
+        // fc00::/7 (own network) and fe80::/10 (this link)
+        Ok(std::net::IpAddr::V6(ip)) => local(ip.segments()[0] & 0xfe00 == 0xfc00 || ip.segments()[0] & 0xffc0 == 0xfe80),
+        Err(_) if host == "localhost" || host.ends_with(".localhost") => ServerPlace::Pc,
+        Err(_) => local(!host.contains('.') || [".local", ".lan", ".home.arpa", ".fritz.box"].iter().any(|s| host.ends_with(s))),
+    }
+}
+
+/// Do two addresses lead to the same computer (whatever the port)?
+pub fn same_machine(a: &str, b: &str) -> bool {
+    match (server_place(a), server_place(b)) {
+        (ServerPlace::Pc, ServerPlace::Pc) => true,
+        (x, y) => x == y && matches!((parse_url(a), parse_url(b)), (Ok(a), Ok(b)) if a.1.eq_ignore_ascii_case(&b.1)),
+    }
 }
 
 /// Split `http://host:port/path` into (scheme, host, port).
@@ -606,6 +642,31 @@ mod tests {
         assert_eq!(safety_overrides(&loose), ["sandbox:windows", "approve-writes", "approve-execute", "deny-lists"]);
         let lists = serde_json::json!({ "safety": { "denied_commands": ["x"] } });
         assert_eq!(safety_overrides(&lists), ["deny-lists"]);
+    }
+
+    #[test]
+    fn server_places() {
+        use ServerPlace::*;
+        for (url, place) in [
+            ("http://localhost:11434", Pc),
+            ("http://127.0.0.1:8085/v1", Pc),
+            ("http://[::1]:8080", Pc),
+            ("http://192.168.1.20:8000/v1", Network),
+            ("http://172.19.80.1:11434", Network),
+            ("http://[fd00::5]:80", Network),
+            ("http://gpu-box:8000/v1", Network),
+            ("http://nas.fritz.box/v1", Network),
+            ("https://api.openai.com/v1", Internet),
+            ("https://8.8.8.8/v1", Internet),
+            ("https://127.0.0.1.example.com/v1", Internet),
+            ("https://[2001:db8::1]/v1", Internet),
+            ("", Internet),
+        ] {
+            assert_eq!(server_place(url), place, "{url}");
+        }
+        assert!(same_machine("http://localhost:11434", "http://127.0.0.1:8085/v1"));
+        assert!(same_machine("http://gpu-box:8000/v1", "http://GPU-box:11434"));
+        assert!(!same_machine("http://gpu-box:8000/v1", "http://127.0.0.1:11434"));
     }
 
     #[test]

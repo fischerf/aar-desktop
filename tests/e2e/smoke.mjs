@@ -798,6 +798,9 @@ async function run(colorScheme) {
   // Small vision models: offered, downloadable from here.
   await page.waitForFunction(() => [...document.querySelectorAll("#photo-model option")].some((o) => o.textContent.includes("Moondream")));
   const photoOpts = await page.locator("#photo-model option").allInnerTexts();
+  check(photoOpts[0] === "Modell aus „Allgemein“ (qwen3.8:latest)", `model of the General tab offered: ${photoOpts[0]}`);
+  check(await page.locator(".photo-shared").count() === 1 && await page.locator(".photo-separate").count() === 0,
+    "same model as the chat: shared card explained, no memory warning");
   check(photoOpts.includes("Qwen 3.5 (4B)") && photoOpts.includes("Moondream 2 (1.8B) – 1,7 GB herunterladen"),
     `small vision models offered: ${photoOpts}`);
   await page.selectOption("#photo-model", "moondream:1.8b");
@@ -812,6 +815,9 @@ async function run(colorScheme) {
   await page.evaluate(() => { delete window.__shim.slow; });
   check((await page.evaluate(() => [window.__shim.pulled, window.__shim.settings.photoModel])).join() === "moondream:1.8b,moondream:1.8b",
     "photo model downloaded and chosen");
+  await page.waitForSelector(".photo-separate");
+  check((await page.innerText(".photo-separate")).includes("zusätzlich zum Chat-Modell"), "separate model: memory warning");
+  await page.screenshot({ path: `${OUT}/photos-separate-${colorScheme}.png` });
   check(!(await page.locator("#photo-model option").allInnerTexts()).some((o) => o.includes("Moondream") && o.includes("herunterladen")),
     "downloaded model no longer offers a download");
   // PC without a graphics card: the small models are marked.
@@ -828,9 +834,35 @@ async function run(colorScheme) {
   await page.waitForFunction(() => window.__shim.settings.photoFolders?.length === 1);
   await page.waitForSelector("#photos-pane-body >> text=12 von 40 Fotos beschrieben");
   check(true, "folder added, index status shown");
+  check((await page.innerText(".photo-cpu-start")).includes("am Netzteil"), "CPU-only PC: load explained before the start");
+  await page.locator(".photo-cpu-start").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${OUT}/photos-cpu-start-${colorScheme}.png` });
   await page.locator("#photos-pane-body button", { hasText: "Fotos jetzt beschreiben" }).click();
   await page.waitForSelector("#photos-pane-body progress");
   check(await page.evaluate(() => window.__shim.photoIndexing === true), "indexing started from the settings");
+  check(await page.locator(".photo-cpu-start").count() === 0, "the hint is gone while indexing runs");
+  for (const [waiting, text] of [["chat", "bis der Chat fertig ist"], ["gpu", "anderes Programm die Grafikkarte"]]) {
+    await page.evaluate((w) => { window.__shim.photoState = { progress: { done: 3, total: 28, waiting: w } }; }, waiting);
+    await page.waitForSelector(`.photo-progress >> text=${text}`);
+    check(true, `paused indexing explained (${waiting})`);
+  }
+  await page.screenshot({ path: `${OUT}/photos-waiting-${colorScheme}.png` });
+  // Chat in the cloud or another agent; model on a server in the network; model without vision.
+  await page.evaluate(() => { window.__shim.photoIndexing = false; window.__shim.photoState = { shared: false }; });
+  await page.click("#tab-general");
+  await page.click("#tab-photos");
+  await page.waitForSelector(".photo-free");
+  check(await page.locator(".photo-shared").count() === 0, "chat elsewhere: nothing to wait for");
+  await page.evaluate(() => { window.__shim.photoState = { place: "network", server: "gpu-box:8000", running: false,
+    progress: { error: "model m cannot see images", errorCode: "no-vision" } }; });
+  await page.click("#tab-general");
+  await page.click("#tab-photos");
+  await page.waitForSelector("#photos-pane-body >> text=gpu-box:8000");
+  check((await page.innerText("#photos-pane-body")).includes("versteht keine Bilder"), "own server named, missing vision explained");
+  await page.evaluate(() => { delete window.__shim.photoState; window.__shim.photoIndexing = true; });
+  await page.click("#tab-general");
+  await page.click("#tab-photos");
+  await page.waitForSelector("#photos-pane-body button >> text=Anhalten");
   await page.screenshot({ path: `${OUT}/photos-${colorScheme}.png` });
   await page.locator("#photos-pane-body button", { hasText: "Anhalten" }).click();
   check((await page.innerText("#photos-pane-body")).includes("5 sehr kleine Bilder"), "skipped tiny images are reported");
@@ -847,6 +879,8 @@ async function run(colorScheme) {
   await page.keyboard.press("Enter");
   await page.waitForSelector(".photos-card .photo img[src^='data:image/jpeg']");
   check(await page.locator(".photos-card .photo").count() === 2, "photo results shown as thumbnails");
+  await page.waitForFunction(() => window.__shim.chatBusy?.at(-1) === false);
+  check((await page.evaluate(() => window.__shim.chatBusy.slice(-2))).join() === "true,false", "photo indexer told when an answer starts and ends");
   check((await page.locator(".tool summary").last().innerText()).includes("Fotos durchsuchen"), "photo tool in plain language");
   await page.locator(".photos-card .photo img").first().click();
   check((await page.evaluate(() => window.__shim.openedFile))?.path.endsWith("esszimmer.jpg"), "clicking a thumbnail opens the photo");
