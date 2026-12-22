@@ -12,6 +12,17 @@ Earlier versions: see the [GitHub releases](https://github.com/fischerf/aar-desk
 
 ---
 
+## [0.1.16] - 2026-12-22
+
+### Changed
+- **Bundled aar 0.5.7** ([release notes](https://github.com/fischerf/aar/releases/tag/v0.5.7)):
+  - A model that understands images can look at picture files on your PC (PNG, JPEG, GIF, WebP) when it reads them;
+    other models get a short note instead of unreadable characters.
+  - Long output of a program keeps its end, where errors usually are; until now only the beginning reached the model.
+  - Searching files with several endings at once (`*.{docx,pdf}`) finds them; until now such a search found nothing.
+  - An `AGENTS.md` or `CLAUDE.md` in the working folder becomes part of Aar's instructions.
+  - Conversation files are much smaller: the pieces of an answer as it was streamed are no longer saved twice.
+
 ## [0.1.15] - 2026-12-22
 
 ### Added
