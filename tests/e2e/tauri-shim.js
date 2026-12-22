@@ -534,7 +534,8 @@
           window.__shim.photoStatusCalls = (window.__shim.photoStatusCalls ?? 0) + 1;
           return { ok: true, folders: f.map((p) => ({ path: p, exists: true, photos: 40 })), photos: f.length ? 40 : 0,
             indexed: f.length ? 12 : 0, pending: f.length ? 28 : 0, errors: 0, skipped: f.length ? 5 : 0, running: !!window.__shim.photoIndexing,
-            progress: { done: 3, total: 28, current: "C:\\Users\\Demo\\Pictures\\a.jpg" }, model: "qwen3.8:latest", modelProblem: null };
+            progress: { done: 3, total: 28, current: "C:\\Users\\Demo\\Pictures\\a.jpg", waiting: "" }, model: settings.photoModel || "qwen3.8:latest", modelProblem: null,
+            chatModel: "qwen3.8:latest", shared: true, separate: !!settings.photoModel, place: "pc", server: "127.0.0.1:11434", ...window.__shim.photoState };
         }
         case "photo_models":
           return { models: ["qwen3.8:latest", "gemma4:latest"], error: null };
@@ -549,6 +550,9 @@
           return "C:\\Users\\Demo\\Pictures";
         case "photos_index_start":
           window.__shim.photoIndexing = true;
+          return null;
+        case "photos_chat_busy":
+          (window.__shim.chatBusy ??= []).push(args.busy);
           return null;
         case "photos_index_stop":
           window.__shim.photoIndexing = false;

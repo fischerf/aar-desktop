@@ -257,19 +257,32 @@ open it.
 
 Describing takes a while the first time. As a rough guide from our own tests on a fast graphics card: about
 5 seconds per photo with Qwen 3.8 and about 2 seconds with Qwen 3.5 (4B). On a computer without a suitable
-graphics card it is considerably slower. You can interrupt at any time with *Pause* – the next run continues
+graphics card it is considerably slower and keeps the processor busy; Aar points this out before you start. It is
+best to do it when you do not need the PC, with a laptop plugged in. You can interrupt at any time with *Pause* – the next run continues
 where it left off. New or changed photos are picked up on the next run; photos you deleted disappear from the index.
 
 ### Which model describes the photos
 
-By default the chat model also describes the photos. Under *Model that describes the photos* you can pick
-another one. Two small models can be downloaded right there, both of which also run without a graphics card:
+By default the model you chose under *General* also describes the photos (*Model from “General”*). It must
+understand images and run on your PC or on a server in your own network, with Ollama or any OpenAI-compatible
+server. Under *Model that describes the photos* you can pick another one. Two small models can be downloaded right there, both of which also run without a graphics card:
 
 - **Qwen 3.5 (4B)** – writes detailed, structured descriptions.
 - **Moondream 2 (1.8B)** – very small and fast; its descriptions are simpler.
 
-Photos are always described **locally** with Ollama, even if you use a cloud provider for the chat. Your photos
-never leave your PC.
+Your photos **never go to a provider on the internet**, even if you use one for the chat. In that case choose one of
+the small models. If the model runs on another computer in your network, the settings tell you that the photos are
+sent there.
+
+### Chatting while photos are described
+
+If the chat model runs on the same PC, both need the same graphics card. Aar therefore only describes photos while
+you are not chatting, and on Windows also only while no other program (a game, for example) uses the card heavily.
+The settings show what it is waiting for. A chat that runs elsewhere, such as Claude Code or a cloud provider, is
+not affected.
+
+A separate photo model needs graphics memory in addition to the chat model. If there is not enough, descriptions
+take longer and the chat model may have to load again before the next answer. The model from *General* avoids this.
 
 ### Small images, removing folders, privacy
 

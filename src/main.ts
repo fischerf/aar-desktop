@@ -306,7 +306,7 @@ const t = strings({
     mcpFailed: "Die Werkzeug-Server konnten nicht gestartet werden.",
     tabPhotos: "Fotos",
     photosIntro: "Aar kann deine Fotos nach Inhalt durchsuchen, z. B. „Zeig alle Fotos mit Tischen“. Dazu beschreibt das Sprachmodell jedes Foto in den gewählten Ordnern einmal (ca. 2–5 s pro Foto). Nur diese Ordner werden durchsucht.",
-    photosPrivacy: "🔒 Fotos und Beschreibungen bleiben auf diesem PC – das Modell läuft lokal (Ollama).",
+    photosPrivacy: "🔒 Deine Fotos gehen nie zu einem Anbieter im Internet: Das Modell läuft auf diesem PC oder auf deinem eigenen Server.",
     tipAttach: "Bild anhängen (auch per Ziehen oder Einfügen)",
     attach: "Bild anhängen",
     attachUnsupported: "„{name}“ kann ich nicht als Bild öffnen.",
@@ -549,7 +549,7 @@ const t = strings({
     mcpFailed: "The tool servers could not be started.",
     tabPhotos: "Photos",
     photosIntro: "Aar can search your photos by what is on them, e.g. “Show all photos with tables”. For this the language model describes every photo in the chosen folders once (about 2–5 s per photo). Only these folders are searched.",
-    photosPrivacy: "🔒 Photos and descriptions stay on this PC – the model runs locally (Ollama).",
+    photosPrivacy: "🔒 Your photos never go to a provider on the internet: the model runs on this PC or on your own server.",
     tipAttach: "Attach an image (also by dragging or pasting)",
     attach: "Attach image",
     attachUnsupported: "I can't open “{name}” as an image.",
@@ -792,7 +792,7 @@ const t = strings({
     mcpFailed: "无法启动工具服务器。",
     tabPhotos: "照片",
     photosIntro: "Aar 可以按内容搜索你的照片，例如“显示所有有桌子的照片”。为此，语言模型会把所选文件夹中的每张照片描述一次（每张约 2–5 秒）。只搜索这些文件夹。",
-    photosPrivacy: "🔒 照片和描述都保留在这台电脑上 – 模型在本地运行（Ollama）。",
+    photosPrivacy: "🔒 你的照片绝不会发送给互联网上的提供方：模型在这台电脑或你自己的服务器上运行。",
     tipAttach: "附加图片（也可拖放或粘贴）",
     attach: "附加图片",
     attachUnsupported: "无法将“{name}”作为图片打开。",
@@ -2132,7 +2132,14 @@ function refreshStatus(m: Mood) {
   setStatus(moodLabel(m), busy ? "busy" : llm.problem ? "warn" : "ready");
 }
 
+/** What the photo indexer was told last (it waits while an answer is written). */
+let toldBusy = false;
+
 function updateComposer() {
+  if (busy !== toldBusy) {
+    toldBusy = busy;
+    void invoke("photos_chat_busy", { busy }).catch(() => undefined);
+  }
   sendBtn.classList.toggle("stop", busy);
   sendBtn.dataset.tip = busy ? t("tipCancel") : t("tipSend");
   sendBtn.setAttribute("aria-label", busy ? t("tipCancel") : t("send"));

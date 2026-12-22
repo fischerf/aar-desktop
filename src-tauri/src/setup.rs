@@ -52,6 +52,10 @@ pub struct Gpu {
     pub vendor: String,
     /// Dedicated video memory in MiB.
     pub vram_mb: u64,
+    /// Windows' id of the card as its performance counters write it
+    /// (`0x00000000_0x000151A0`; empty on Linux).
+    #[serde(skip)]
+    pub luid: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -68,6 +72,13 @@ pub fn system_info() -> SystemInfo {
         cpu_threads: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
         gpus: gpus(),
     }
+}
+
+/// The card a model server on this PC uses: the one with the most memory. Graphics
+/// built into the processor do not count (models then run on the processor, and
+/// the desktop alone would keep them busy).
+pub fn main_gpu_luid() -> String {
+    gpus().into_iter().filter(|g| g.vram_mb >= 2048).max_by_key(|g| g.vram_mb).map(|g| g.luid).unwrap_or_default()
 }
 
 fn vendor_name(id: u32) -> &'static str {
@@ -126,6 +137,7 @@ fn gpus() -> Vec<Gpu> {
                 name,
                 vendor: vendor_name(desc.VendorId).into(),
                 vram_mb: (desc.DedicatedVideoMemory as u64) / 1024 / 1024,
+                luid: format!("0x{:08X}_0x{:08X}", desc.AdapterLuid.HighPart, desc.AdapterLuid.LowPart),
             });
         }
     }
@@ -158,7 +170,7 @@ fn parse_nvidia_smi(text: &str) -> Vec<Gpu> {
     text.lines()
         .filter_map(|l| {
             let (name, mem) = l.rsplit_once(',')?;
-            Some(Gpu { name: name.trim().into(), vendor: "nvidia".into(), vram_mb: mem.trim().parse().ok()? })
+            Some(Gpu { name: name.trim().into(), vendor: "nvidia".into(), vram_mb: mem.trim().parse().ok()?, luid: String::new() })
         })
         .collect()
 }
@@ -191,7 +203,7 @@ fn drm_gpus(root: &std::path::Path) -> Vec<Gpu> {
             "intel" => "Intel Graphics",
             _ => "GPU",
         };
-        out.push(Gpu { name: name.into(), vendor: vendor.into(), vram_mb });
+        out.push(Gpu { name: name.into(), vendor: vendor.into(), vram_mb, luid: String::new() });
     }
     out
 }

@@ -12,6 +12,26 @@ Earlier versions: see the [GitHub releases](https://github.com/fischerf/aar-desk
 
 ---
 
+## [0.1.15] - 2026-12-22
+
+### Added
+- **The model from *General* can describe the photos**, also on an OpenAI-compatible server (so far only Ollama). It
+  must understand images and run on this PC or on a server of your own. The two small models remain available.
+- **Describing photos stays out of the way**: it pauses while you chat with a model on the same PC (a photo in progress
+  is dropped and done later) and, on Windows, while another program uses the graphics card heavily. The settings show
+  what it is waiting for.
+- Hints before you start: a separate photo model needs graphics memory of its own; without a graphics card the
+  processor is busy for a while.
+
+### Changed
+- Photos are never sent to a provider on the internet; Ollama's cloud models are now refused for photos as well.
+
+### Fixed
+- The scrollbar in the settings, the setup and the conversation list no longer sticks out of the rounded corner, and
+  the buttons below stay in place when you scroll to the end.
+
+---
+
 ## [0.1.14] - 2026-12-21
 
 ### Added

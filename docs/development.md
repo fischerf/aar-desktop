@@ -99,8 +99,22 @@ have no `/models` route). The aar configuration itself is never modified.
 
 `src/photos.ts`, `src-tauri/src/photos.rs` and `python/aar_desktop/photos.py` share one index:
 `index.sqlite` plus `thumbs\<FNV-1a-64 of the path>.jpg` (the hash function exists in both Rust and Python).
-Folders are only those in `settings.photoFolders`; the describing model is `photoModel` or the chat model,
-always via Ollama. Images with a side under 64 px are skipped (their `error` starts with `skipped:`); removing a
+Folders are only those in `settings.photoFolders`; the describing model is `photoModel` (always
+Ollama) or, if empty, the chat model – via Ollama or an OpenAI-compatible server (`openai`/`generic`) on this PC or in
+a private network. `photos::resolve` decides; addresses on the internet are refused, so photos never reach a cloud
+provider. An OpenAI-compatible server gets a purple test picture first (there is no common "has vision" flag).
+
+Indexing stays out of the way (`Gate` in `photos.py`, asked before every photo):
+
+- **Chat:** if chat and photo model run on the same computer (`same_machine`, not for other ACP agents), the widget
+  reports every start and end of an answer (`photos_chat_busy` → `photos\chat-busy`, a time until which the chat needs
+  the model; renewed every 10 s, 15 s longer than the answer). A photo being described is aborted and done later.
+- **Graphics card (Windows):** `gpu.py` reads the 3D/compute load of the card with the most memory from the
+  performance counters between two photos, so our own load is not included; from 40 % on it waits.
+- A separate Ollama photo model is unloaded (`keep_alive: 0`) while waiting and at the end (`AAR_DESKTOP_PHOTO_UNLOAD`).
+
+Tests with a fake model server: `PYTHONPATH=python python -m unittest discover -s tests/python` (needs Pillow; in the
+build VM `/root/venvs/photos/bin/python`). Images with a side under 64 px are skipped (their `error` starts with `skipped:`); removing a
 folder runs `photos prune`, which deletes its entries and thumbnails right away.
 
 ---
