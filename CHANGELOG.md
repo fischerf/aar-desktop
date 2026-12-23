@@ -15,8 +15,8 @@ Earlier versions: see the [GitHub releases](https://github.com/fischerf/aar-desk
 ## [0.1.17] - 2026-12-23
 
 ### Fixed
-- **Aar sees images with your own model server** (llama.cpp, Qwen4 Engine, LM Studio and others that say so). Aar only
-  guessed from the model's name, so screenshots reached you but not the model. Now it asks the server.
+- **Aar sees images with your own model server** (Tokenkessel, llama.cpp and others that say so). Aar only guessed
+  from the model's name, so screenshots reached you but not the model. Now it asks the server.
 
 ### Changed
 - **Aar looks at its own drawings in Paint** and improves what does not look right, if the model understands images.
