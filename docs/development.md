@@ -44,6 +44,11 @@ aar-desktop.exe (Tauri 2)                          aar (bundled runtime, Python 
   `usage_update` messages. What the start found out is logged (`aar.log`) and kept for the settings
   (`agent_server_context`): the context field shows "automatic – from the server: N", or a warning when the server
   reports nothing (aar then runs without a window: no compaction, long tasks stop at the server's limit).
+- **Images and own servers**: aar guesses from the model name whether an `openai`/`generic` model sees images, and
+  removes tool images (screenshots, drawings) if not. At start the widget therefore also asks the server
+  (`llm_config::detect_server`: `architecture.input_modalities`, `capabilities`, `/props` → `modalities.vision`, LM
+  Studio `type`) and passes the answer as `AAR_VISION=1|0`; an older aar ignores it. If the server does not say, aar
+  keeps guessing: use an aar profile with `supports_vision` then.
 - **OpenAI-compatible servers**: aar's `generic` provider posts to the address as is, so the widget turns a base
   address ending in `/v1` into `…/v1/chat/completions` (`llm_config::agent_base_url`; the `openai` type gets it
   without `/chat/completions`). *Test* posts a one-token request to that endpoint, not just the model list.

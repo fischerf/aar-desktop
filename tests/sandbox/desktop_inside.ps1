@@ -34,7 +34,8 @@ if (Test-Path "C:\paint-pkgs\*\AppxManifest.xml") {
   $t0 = Get-Date
   $tools = "C:\sdk-buildtools"
   $ProgressPreference = "SilentlyContinue"
-  Invoke-WebRequest "https://www.nuget.org/api/v2/package/Microsoft.Windows.SDK.BuildTools" -OutFile "$env:TEMP\bt.zip"
+  if (Test-Path "C:\paint-pkgs\buildtools.zip") { Copy-Item "C:\paint-pkgs\buildtools.zip" "$env:TEMP\bt.zip" }
+  else { Invoke-WebRequest "https://www.nuget.org/api/v2/package/Microsoft.Windows.SDK.BuildTools" -OutFile "$env:TEMP\bt.zip" }
   Expand-Archive "$env:TEMP\bt.zip" $tools -Force
   $makeappx = (Get-ChildItem $tools -Recurse -Filter makeappx.exe | Where-Object { $_.FullName -match "\\x64\\" } | Select-Object -First 1).FullName
   $signtool = (Get-ChildItem $tools -Recurse -Filter signtool.exe | Where-Object { $_.FullName -match "\\x64\\" } | Select-Object -First 1).FullName
@@ -58,7 +59,7 @@ if (Test-Path "C:\paint-pkgs\*\AppxManifest.xml") {
 } else { Log "no Paint packages mapped - Paint tasks will fail" }
 
 # 3. LLM endpoint: the host's Ollama (or own OpenAI-compatible server) through the sandbox gateway
-$openai = $params.provider -eq "openai"
+$openai = $params.provider -in "openai", "generic"
 $url = $params.llmUrl
 if (-not $url) {
   $gw = (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway } | Select-Object -First 1).IPv4DefaultGateway.NextHop
@@ -97,9 +98,10 @@ if ($params.mode -eq "tasks") {
     # Own server chosen in the widget settings (OpenAI, address, model, no key, context size
     # empty) and no aar config file: aar's own defaults, size from the server.
     New-Item -ItemType Directory -Force "$env:APPDATA\de.aar.ui" | Out-Null
-    @{ provider = "openai"; model = $params.model; baseUrl = $url; contextWindow = 0; language = "de" } |
-      ConvertTo-Json | Set-Content "$env:APPDATA\de.aar.ui\settings.json" -Encoding UTF8
-    Log "widget settings: provider=openai baseUrl=$url model=$($params.model), no ~/.aar/config.json"
+    $s = @{ provider = $params.provider; model = $params.model; baseUrl = $url; contextWindow = 0; language = "de" }
+    if ($params.provider -eq "generic") { $s.apiKeys = @{ generic = "local" } }   # this type asks for one
+    $s | ConvertTo-Json | Set-Content "$env:APPDATA\de.aar.ui\settings.json" -Encoding UTF8
+    Log "widget settings: provider=$($params.provider) baseUrl=$url model=$($params.model), no ~/.aar/config.json"
   } else {
     # An aar profile like a user's own ~/.aar/config.json; the widget uses its default.
     New-Item -ItemType Directory -Force "$env:USERPROFILE\.aar" | Out-Null

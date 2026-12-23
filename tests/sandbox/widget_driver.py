@@ -603,10 +603,10 @@ def main() -> int:
     if log_file.is_file():
         (OUT / "widget-aar.log").write_bytes(log_file.read_bytes())
     # Conversations with every tool call and result (why did a step fail?).
-    sessions = HOME / ".agent" / "sessions"
-    for f in sessions.glob("*.jsonl") if sessions.is_dir() else []:
-        (OUT / "sessions").mkdir(exist_ok=True)
-        (OUT / "sessions" / f.name).write_bytes(f.read_bytes())
+    for sessions in (HOME / ".agent" / "sessions", HOME / "Documents" / "Aar" / ".agent" / "sessions"):
+        for f in sessions.glob("*.jsonl") if sessions.is_dir() else []:
+            (OUT / "sessions").mkdir(exist_ok=True)
+            (OUT / "sessions" / f.name).write_bytes(f.read_bytes())
     if "diag" in names:
         results.append(check_uninstall(Path(EXE).parent))
     log(f"widget: {sum(r['ok'] for r in results)}/{len(results)} passed")

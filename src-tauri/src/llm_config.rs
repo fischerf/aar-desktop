@@ -468,11 +468,35 @@ fn entry_context(m: &Value) -> u64 {
         .unwrap_or(0)
 }
 
-/// Context size of `model` in a model list (the only model when none is given).
-fn list_context(json: &Value, model: &str) -> u64 {
-    let Some(list) = json.get("data").or_else(|| json.get("models")).and_then(Value::as_array) else {
-        return 0;
+/// Whether a model entry of a model list says that the model sees images (None =
+/// it does not say): llama.cpp and OpenRouter (`architecture.input_modalities`),
+/// Mistral (`capabilities.vision`), LM Studio (`type`: `vlm` / `llm`).
+fn entry_vision(m: &Value) -> Option<bool> {
+    let has = |v: &Value, names: &[&str]| {
+        v.as_array().map(|a| a.iter().filter_map(Value::as_str).any(|x| names.contains(&x)))
     };
+    if let Some(sees) = m.pointer("/architecture/input_modalities").and_then(|v| has(v, &["image"])) {
+        return Some(sees);
+    }
+    if let Some(caps) = m.get("capabilities") {
+        if let Some(sees) = caps.get("vision").and_then(Value::as_bool) {
+            return Some(sees);
+        }
+        // A list without it proves nothing: servers name different things there.
+        if has(caps, &["vision", "multimodal"]) == Some(true) {
+            return Some(true);
+        }
+    }
+    match m.get("type").and_then(Value::as_str) {
+        Some("vlm") => Some(true),
+        Some("llm") => Some(false),
+        _ => None,
+    }
+}
+
+/// Entry of `model` in a model list (the only model when none is given).
+fn list_entry<'a>(json: &'a Value, model: &str) -> Option<&'a Value> {
+    let list = json.get("data").or_else(|| json.get("models")).and_then(Value::as_array)?;
     let id = |m: &Value| {
         m.get("id")
             .or_else(|| m.get("name"))
@@ -482,8 +506,35 @@ fn list_context(json: &Value, model: &str) -> u64 {
             .to_string()
     };
     let model = model.trim();
-    let entry = if model.is_empty() { (list.len() == 1).then(|| &list[0]) } else { list.iter().find(|m| id(m) == model) };
-    entry.map_or(0, entry_context)
+    if model.is_empty() {
+        (list.len() == 1).then(|| &list[0])
+    } else {
+        list.iter().find(|m| id(m) == model)
+    }
+}
+
+/// What an OpenAI-compatible server says about a model.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ServerFacts {
+    /// Context size in tokens (0 = unknown).
+    pub context: u64,
+    /// Whether the model sees images (None = the server does not say).
+    pub vision: Option<bool>,
+}
+
+impl ServerFacts {
+    fn from_list(json: &Value, model: &str) -> Self {
+        list_entry(json, model).map_or(Self::default(), |m| Self { context: entry_context(m), vision: entry_vision(m) })
+    }
+
+    fn complete(&self) -> bool {
+        self.context > 0 && self.vision.is_some()
+    }
+
+    /// Keep what is known, take the rest from `other`.
+    fn or(self, other: Self) -> Self {
+        Self { context: if self.context > 0 { self.context } else { other.context }, vision: self.vision.or(other.vision) }
+    }
 }
 
 /// `scheme://host:port` of an address.
@@ -493,22 +544,32 @@ fn origin(url: &str) -> Option<String> {
     Some(format!("{scheme}://{authority}"))
 }
 
-/// Local servers whose OpenAI model list has no context size: llama.cpp
-/// (`/props`, size per slot) and LM Studio (`/api/v0/models`).
-fn server_context(agent: &ureq::Agent, base_url: &str, model: &str) -> u64 {
-    let Some(origin) = origin(base_url) else { return 0 };
+/// Local servers whose OpenAI model list leaves something out: llama.cpp and
+/// the Qwen4 engine (`/props`: size per slot, `modalities.vision`), LM Studio
+/// (`/api/v0/models`).
+fn ask_further(agent: &ureq::Agent, base_url: &str, model: &str, known: ServerFacts) -> ServerFacts {
+    let mut facts = known;
+    if facts.complete() {
+        return facts;
+    }
+    let Some(origin) = origin(base_url) else { return facts };
     let get = |path: &str| -> Option<Value> { agent.get(&format!("{origin}{path}")).call().ok()?.into_json().ok() };
     if let Some(props) = get("/props") {
-        let n = props
-            .pointer("/default_generation_settings/n_ctx")
-            .or_else(|| props.get("n_ctx"))
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        if n > 0 {
-            return n;
+        facts = facts.or(ServerFacts {
+            context: props
+                .pointer("/default_generation_settings/n_ctx")
+                .or_else(|| props.get("n_ctx"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+            vision: props.pointer("/modalities/vision").and_then(Value::as_bool),
+        });
+    }
+    if !facts.complete() {
+        if let Some(list) = get("/api/v0/models") {
+            facts = facts.or(ServerFacts::from_list(&list, model));
         }
     }
-    get("/api/v0/models").map_or(0, |j| list_context(&j, model))
+    facts
 }
 
 enum ModelsError {
@@ -537,24 +598,21 @@ pub fn key_optional(kind: &str, base_url: &str) -> bool {
     kind.trim() == "openai" && !base_url.trim().is_empty()
 }
 
-/// Connections whose context size the widget asks the server for: an own
-/// OpenAI-compatible server (aar knows the size of cloud models and Ollama's).
-pub fn asks_server_context(kind: &str, base_url: &str) -> bool {
+/// Connections the widget asks the server about (context size, images): an own
+/// OpenAI-compatible server (aar knows cloud models and asks Ollama itself).
+pub fn asks_server(kind: &str, base_url: &str) -> bool {
     matches!(kind.trim(), "openai" | "generic") && !base_url.trim().is_empty()
 }
 
-/// Context size an OpenAI-compatible server (own address) reports for `model`
-/// (0 = unknown). For aar's start when no size is set; short timeouts.
-pub fn detect_context(kind: &str, base_url: &str, key: &str, model: &str) -> u64 {
-    if !asks_server_context(kind, base_url) {
-        return 0;
+/// What an OpenAI-compatible server (own address) reports about `model`. For
+/// aar's start; short timeouts.
+pub fn detect_server(kind: &str, base_url: &str, key: &str, model: &str) -> ServerFacts {
+    if !asks_server(kind, base_url) {
+        return ServerFacts::default();
     }
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(4)).build();
-    let Ok(json) = fetch_models(&agent, kind.trim(), base_url, key.trim()) else { return 0 };
-    match list_context(&json, model) {
-        0 => server_context(&agent, base_url, model),
-        n => n,
-    }
+    let Ok(json) = fetch_models(&agent, kind.trim(), base_url, key.trim()) else { return ServerFacts::default() };
+    ask_further(&agent, base_url, model, ServerFacts::from_list(&json, model))
 }
 
 /// Model ids from a provider's model list (OpenAI/Anthropic `data[].id`,
@@ -616,10 +674,11 @@ pub fn check_provider(kind: &str, base_url: &str, key: &str, model: &str) -> End
             result.models.len()
         );
     }
-    result.context_window = list_context(&json, model);
+    let facts = ServerFacts::from_list(&json, model);
+    result.context_window = facts.context;
     if result.context_window == 0 && !base_url.trim().is_empty() && matches!(kind, "openai" | "generic") {
         let quick = ureq::AgentBuilder::new().timeout(Duration::from_secs(4)).build();
-        result.context_window = server_context(&quick, base_url, model);
+        result.context_window = ask_further(&quick, base_url, model, facts).context;
     }
     result
 }
@@ -761,28 +820,52 @@ mod tests {
             r#"{"data":[{"id":"qwen4-35b-a3b","max_model_len":65536,"object":"model"}],"object":"list"}"#,
         )
         .unwrap();
-        assert_eq!(list_context(&vllm, "qwen4-35b-a3b"), 65536);
-        assert_eq!(list_context(&vllm, ""), 65536, "only model");
-        assert_eq!(list_context(&vllm, "other"), 0);
+        assert_eq!(ServerFacts::from_list(&vllm, "qwen4-35b-a3b").context, 65536);
+        assert_eq!(ServerFacts::from_list(&vllm, "").context, 65536, "only model");
+        assert_eq!(ServerFacts::from_list(&vllm, "other").context, 0);
         let router: Value = serde_json::from_str(
             r#"{"data":[{"id":"a","context_length":131072},{"id":"b","top_provider":{"context_length":32768}}]}"#,
         )
         .unwrap();
-        assert_eq!(list_context(&router, "a"), 131072);
-        assert_eq!(list_context(&router, "b"), 32768);
-        assert_eq!(list_context(&router, ""), 0, "several models, none chosen");
+        assert_eq!(ServerFacts::from_list(&router, "a").context, 131072);
+        assert_eq!(ServerFacts::from_list(&router, "b").context, 32768);
+        assert_eq!(ServerFacts::from_list(&router, "").context, 0, "several models, none chosen");
         let gemini: Value =
             serde_json::from_str(r#"{"models":[{"name":"models/g1","inputTokenLimit":1048576}]}"#).unwrap();
-        assert_eq!(list_context(&gemini, "g1"), 1048576);
+        assert_eq!(ServerFacts::from_list(&gemini, "g1").context, 1048576);
         let lmstudio: Value = serde_json::from_str(
             r#"{"data":[{"id":"m","max_context_length":32768,"loaded_context_length":8192}]}"#,
         )
         .unwrap();
-        assert_eq!(list_context(&lmstudio, "m"), 8192, "the loaded size counts");
+        assert_eq!(ServerFacts::from_list(&lmstudio, "m").context, 8192, "the loaded size counts");
         assert_eq!(origin("http://127.0.0.1:8085/v1/").as_deref(), Some("http://127.0.0.1:8085"));
         assert_eq!(origin("no-scheme"), None);
-        assert_eq!(detect_context("ollama", "http://localhost:11434", "", "m"), 0);
-        assert_eq!(detect_context("generic", "", "k", "m"), 0);
+        assert_eq!(detect_server("ollama", "http://localhost:11434", "", "m").context, 0);
+        assert_eq!(detect_server("generic", "", "k", "m").context, 0);
+    }
+
+    #[test]
+    fn detects_whether_the_model_sees_images() {
+        let vision = |routes, model: &str| detect_server("generic", &format!("{}/v1", fake_server(routes)), "", model).vision;
+        // llama.cpp says it in the list, the Qwen4 engine only in /props.
+        assert_eq!(
+            vision(&[("/v1/models", r#"{"data":[{"id":"muse","architecture":{"input_modalities":["text","image"]}}]}"#)], "muse"),
+            Some(true)
+        );
+        const ENGINE: &str = r#"{"data":[{"id":"qwen4","max_model_len":131072}]}"#;
+        assert_eq!(vision(&[("/v1/models", ENGINE), ("/props", r#"{"modalities":{"vision":true}}"#)], "qwen4"), Some(true));
+        assert_eq!(vision(&[("/v1/models", ENGINE), ("/props", r#"{"modalities":{"vision":false}}"#)], "qwen4"), Some(false));
+        assert_eq!(vision(&[("/v1/models", ENGINE)], "qwen4"), None, "the server does not say");
+        assert_eq!(
+            vision(&[("/v1/models", r#"{"data":[{"id":"m"}]}"#), ("/api/v0/models", r#"{"data":[{"id":"m","type":"vlm"}]}"#)], "m"),
+            Some(true)
+        );
+        let entry = |s: &str| entry_vision(&serde_json::from_str(s).unwrap());
+        assert_eq!(entry(r#"{"capabilities":{"vision":false}}"#), Some(false));
+        assert_eq!(entry(r#"{"capabilities":["completion","multimodal"]}"#), Some(true));
+        assert_eq!(entry(r#"{"capabilities":["completion"]}"#), None);
+        assert_eq!(entry(r#"{"architecture":{"input_modalities":["text"]}}"#), Some(false));
+        assert_eq!(entry(r#"{"type":"model"}"#), None);
     }
 
     /// Local HTTP server answering GET `path` with the JSON of `routes` (404
@@ -824,8 +907,8 @@ mod tests {
             "/v1/models",
             r#"{"object":"list","data":[{"id":"qwen4-35b-a3b","object":"model","max_model_len":65536}]}"#,
         )]);
-        assert_eq!(detect_context("openai", &format!("{engine}/v1"), "", "qwen4-35b-a3b"), 65536);
-        assert_eq!(detect_context("generic", &format!("{engine}/v1/chat/completions"), "", "qwen4-35b-a3b"), 65536);
+        assert_eq!(detect_server("openai", &format!("{engine}/v1"), "", "qwen4-35b-a3b").context, 65536);
+        assert_eq!(detect_server("generic", &format!("{engine}/v1/chat/completions"), "", "qwen4-35b-a3b").context, 65536);
         // An own server needs no key with `openai` (aar sends a placeholder).
         let r = check_provider("openai", &format!("{engine}/v1"), "", "qwen4-35b-a3b");
         assert!(r.reachable, "{}", r.message);
@@ -838,14 +921,14 @@ mod tests {
             ("/v1/models", r#"{"data":[{"id":"m","object":"model"}]}"#),
             ("/props", r#"{"default_generation_settings":{"n_ctx":65536}}"#),
         ]);
-        assert_eq!(detect_context("openai", &format!("{llama}/v1"), "", "m"), 65536);
+        assert_eq!(detect_server("openai", &format!("{llama}/v1"), "", "m").context, 65536);
         // A server that reports nothing, and one that is not there: 0.
         let silent = fake_server(&[("/v1/models", r#"{"data":[{"id":"m"}]}"#)]);
-        assert_eq!(detect_context("openai", &format!("{silent}/v1"), "", "m"), 0);
-        assert_eq!(detect_context("openai", "http://127.0.0.1:1/v1", "", "m"), 0);
-        assert!(asks_server_context("openai", "http://h/v1"));
-        assert!(!asks_server_context("openai", " "), "OpenAI's own service: aar knows its models");
-        assert!(!asks_server_context("ollama", "http://localhost:11434"));
+        assert_eq!(detect_server("openai", &format!("{silent}/v1"), "", "m").context, 0);
+        assert_eq!(detect_server("openai", "http://127.0.0.1:1/v1", "", "m").context, 0);
+        assert!(asks_server("openai", "http://h/v1"));
+        assert!(!asks_server("openai", " "), "OpenAI's own service: aar knows its models");
+        assert!(!asks_server("ollama", "http://localhost:11434"));
     }
 
     #[test]
