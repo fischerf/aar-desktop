@@ -45,7 +45,8 @@ your permission in plain language.
 Aar Desktop is made for people who never open a terminal: office workers, families, anyone who would rather
 ask than search through menus. By default the language model runs **locally on your own computer**
 (via [Ollama](https://ollama.com/)), so your files and photos stay on your PC. If you prefer, you can connect
-a cloud provider such as Anthropic, OpenAI or Google Gemini instead.
+a cloud provider such as Anthropic, OpenAI or Google Gemini instead, or your own OpenAI-compatible model server
+such as [Tokenkessel](https://github.com/fischerf/tokenkessel), llama.cpp, LM Studio or vLLM.
 
 ### Privacy by design
 

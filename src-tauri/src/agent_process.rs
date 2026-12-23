@@ -16,6 +16,7 @@ use std::thread;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::agent_log::{log_path, AgentLog};
+use crate::llm_config::ServerFacts;
 use crate::settings::{valid_server_id, Settings, UserMcpServer};
 
 const STDERR_TAIL: usize = 200;
@@ -455,27 +456,28 @@ impl ServerContext {
     }
 }
 
-/// No context size set and an own OpenAI-compatible server: take the size the
-/// server reports for the model, so aar shortens long conversations in time
-/// (without a size it never does, and the server rejects them at its limit).
-/// `detect` = `llm_config::detect_context` (replaced in tests).
-fn with_server_context(
+/// Ask an own OpenAI-compatible server about the model. No context size set: take
+/// the server's, so aar shortens long conversations in time (without a size it
+/// never does, and the server rejects them at its limit). The last value says
+/// whether the model sees images; aar would guess from the model's name.
+/// `detect` = `llm_config::detect_server` (replaced in tests).
+fn with_server_facts(
     settings: &Settings,
     profiles: &[String],
-    detect: impl Fn(&str, &str, &str, &str) -> u64,
-) -> (Settings, Option<ServerContext>) {
+    detect: impl Fn(&str, &str, &str, &str) -> ServerFacts,
+) -> (Settings, Option<ServerContext>, Option<bool>) {
     let mut s = settings.clone();
+    let Some((kind, base_url, model, key)) = s.direct_connection(profiles) else { return (s, None, None) };
+    if !crate::llm_config::asks_server(&kind, &base_url) {
+        return (s, None, None);
+    }
+    let ServerFacts { context: size, vision } = detect(&kind, &base_url, &key, &model);
     if s.context_window > 0 {
-        return (s, None);
+        return (s, None, vision);
     }
-    let Some((kind, base_url, model, key)) = s.direct_connection(profiles) else { return (s, None) };
-    if !crate::llm_config::asks_server_context(&kind, &base_url) {
-        return (s, None);
-    }
-    let size = detect(&kind, &base_url, &key, &model);
     s.context_window = u32::try_from(size).unwrap_or(u32::MAX);
     let probe = ServerContext { kind, base_url: base_url.trim().to_string(), model, size };
-    (s, Some(probe))
+    (s, Some(probe), vision)
 }
 
 impl AgentProcess {
@@ -487,7 +489,7 @@ impl AgentProcess {
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let cwd = settings.resolved_working_dir(app);
 
-        let (mut cmd, program, shown_args, probe) = match settings.foreign_agent() {
+        let (mut cmd, program, shown_args, probe, vision) = match settings.foreign_agent() {
             Some(id) => {
                 let (program, args) = foreign_launch(app, settings, id)?;
                 let mut cmd = crate::platform::command(&program);
@@ -495,7 +497,7 @@ impl AgentProcess {
                     .env("AAR_LAUNCHED_BY", "aar-ui")
                     // npm adapters fetch over HTTPS (company proxies with their own CA).
                     .env("NODE_USE_SYSTEM_CA", "1");
-                (cmd, program, args, None)
+                (cmd, program, args, None, None)
             }
             None => {
                 let (program, prefix) = resolve_agent(app, &settings.agent_command)?;
@@ -504,10 +506,14 @@ impl AgentProcess {
                     .into_iter()
                     .map(|p| p.key)
                     .collect();
-                let (settings, probe) = with_server_context(settings, &profiles, crate::llm_config::detect_context);
-                let cmd = Self::aar_command(app, &settings, &program, &prefix, &profiles);
+                let (settings, probe, vision) = with_server_facts(settings, &profiles, crate::llm_config::detect_server);
+                let mut cmd = Self::aar_command(app, &settings, &program, &prefix, &profiles);
+                if let Some(sees) = vision {
+                    // Not a flag: an own older aar would refuse to start with it.
+                    cmd.env("AAR_VISION", if sees { "1" } else { "0" });
+                }
                 let shown = prefix.iter().chain(settings.effective_args().iter()).cloned().collect();
-                (cmd, program, shown, probe)
+                (cmd, program, shown, probe, vision)
             }
         };
         *self.server_context.lock().unwrap() = probe.clone();
@@ -531,6 +537,9 @@ impl AgentProcess {
         ));
         if let Some(probe) = &probe {
             self.log.line(&probe.log_line());
+        }
+        if let Some(sees) = vision {
+            self.log.line(&format!("=== Bilder laut Server: {}", if sees { "ja (AAR_VISION=1)" } else { "nein (AAR_VISION=0)" }));
         }
         self.spawn(app, cmd, &program, generation)
     }
@@ -760,27 +769,30 @@ mod tests {
         let asked = std::cell::RefCell::new(vec![]);
         let detect = |kind: &str, url: &str, _key: &str, model: &str| {
             asked.borrow_mut().push(format!("{kind} {url} {model}"));
-            65536
+            ServerFacts { context: 65536, vision: Some(true) }
         };
-        let (s, probe) = with_server_context(&engine_settings(), &["qwen4-engine".into()], detect);
+        let (s, probe, vision) = with_server_facts(&engine_settings(), &["qwen4-engine".into()], detect);
         assert_eq!(*asked.borrow(), ["openai http://127.0.0.1:8085/v1 qwen4-35b-a3b"]);
         let args = s.effective_args();
         let at = args.iter().position(|a| a == "--context-window").expect("--context-window");
         assert_eq!(args[at + 1], "65536");
         let probe = probe.unwrap();
-        assert_eq!(probe.size, 65536);
+        assert_eq!((probe.size, vision), (65536, Some(true)));
         assert!(probe.log_line().contains("65536"), "{}", probe.log_line());
 
-        // The size typed in the settings wins; the server is not asked.
+        // The size typed in the settings wins; the server still says whether the model sees images.
         let typed = Settings { context_window: 32768, ..engine_settings() };
-        let (s, probe) = with_server_context(&typed, &[], |_: &str, _: &str, _: &str, _: &str| panic!("asked"));
+        let (s, probe, vision) = with_server_facts(&typed, &[], detect);
         assert!(probe.is_none());
+        assert_eq!(vision, Some(true));
         assert!(s.effective_args().windows(2).any(|w| w == ["--context-window", "32768"]));
     }
 
     #[test]
     fn unknown_server_context_is_logged_and_kept_for_the_settings() {
-        let (s, probe) = with_server_context(&engine_settings(), &[], |_: &str, _: &str, _: &str, _: &str| 0);
+        let (s, probe, vision) =
+            with_server_facts(&engine_settings(), &[], |_: &str, _: &str, _: &str, _: &str| ServerFacts::default());
+        assert_eq!(vision, None, "aar decides itself");
         assert!(!s.effective_args().iter().any(|a| a == "--context-window"));
         let probe = probe.expect("asked the server");
         assert_eq!(probe.size, 0);
@@ -794,16 +806,16 @@ mod tests {
 
     #[test]
     fn server_context_only_for_own_openai_compatible_servers() {
-        let never = |_: &str, _: &str, _: &str, _: &str| -> u64 { panic!("asked") };
+        let never = |_: &str, _: &str, _: &str, _: &str| -> ServerFacts { panic!("asked") };
         // A profile of the aar config brings its own size.
         let profile = Settings { provider: "qwen4-engine".into(), ..Settings::default() };
-        assert!(with_server_context(&profile, &["qwen4-engine".into()], never).1.is_none());
+        assert!(with_server_facts(&profile, &["qwen4-engine".into()], never).1.is_none());
         // Ollama, OpenAI's own service, the config's default profile.
         let ollama = Settings { provider: "ollama".into(), base_url: "http://localhost:11434".into(), ..Settings::default() };
-        assert!(with_server_context(&ollama, &[], never).1.is_none());
+        assert!(with_server_facts(&ollama, &[], never).1.is_none());
         let cloud = Settings { provider: "openai".into(), ..Settings::default() };
-        assert!(with_server_context(&cloud, &[], never).1.is_none());
-        assert!(with_server_context(&Settings::default(), &[], never).1.is_none());
+        assert!(with_server_facts(&cloud, &[], never).1.is_none());
+        assert!(with_server_facts(&Settings::default(), &[], never).1.is_none());
     }
 
     #[test]

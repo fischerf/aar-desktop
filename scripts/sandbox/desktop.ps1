@@ -16,6 +16,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\sandbox\desktop.ps1 -Mode widget -SkipPaint -Provider openai -Model qwen4-35b-a3b -Tasks server-ctx,date,context
 #     # own OpenAI-compatible server (default http://<gateway>:8085/v1; it must listen there, not only on
 #     # 127.0.0.1): widget settings only, no aar config file, context size left to the server
+#     # -Provider generic: the same with the type "generic" and a dummy key
 #     # -AarProfile: instead an own ~/.aar/config.json profile of type openai with "read_timeout": null
 #     # (as users write it for slow local models) and no provider in the widget settings
 #
@@ -29,6 +30,7 @@
 #   robocopy "C:\Program Files\WindowsApps\<pkg>" <Root>\desktop\paint-pkgs\<pkg> /E
 #   for Microsoft.Paint_*_x64__*, its split packages, Microsoft.VCLibs.140.00(.UWPDesktop)
 #   and Microsoft.WindowsAppRuntime.2 (see Get-AppxPackage Microsoft.Paint).Dependencies.
+# <Root>\desktop\paint-pkgs\buildtools.zip (NuGet package Microsoft.Windows.SDK.BuildTools) saves the download.
 param(
   [string]$Root = "E:\Windows_Sandbox",
   [ValidateSet("tasks", "widget", "probe", "script", "draw", "cover", "edge-probe", "launch-probe")][string]$Mode = "tasks",
@@ -36,7 +38,7 @@ param(
   [string]$Model = "qwen3.8:latest",
   [int]$NumCtx = 32768,
   [string]$LlmUrl = "",
-  [ValidateSet("ollama", "openai")][string]$Provider = "ollama",
+  [ValidateSet("ollama", "openai", "generic")][string]$Provider = "ollama",
   [string]$Installer = "",
   [string]$AarSrc = "",
   [int]$TimeoutMinutes = 120,
