@@ -388,6 +388,20 @@ Gemini gateways (`base_url` set) and single-model OpenAI-compatible endpoints wi
 sends a minimal probe request directly to the endpoint. For Ollama it checks that the server is reachable and which
 models are installed.
 
+**Your own model server.** Besides Ollama, Aar works with any server that offers an OpenAI-compatible interface.
+Choose *Other service (OpenAI-compatible)* or *OpenAI* with your server's address, usually ending in `/v1`. When it
+starts, Aar asks the server for the context size and whether the model understands images:
+
+| Server | Context size | Images |
+|---|---|---|
+| [Tokenkessel](https://github.com/fischerf/tokenkessel), llama.cpp | detected | detected |
+| LM Studio (prepared, not yet tried with a real server) | detected | detected |
+| vLLM | detected | not reported |
+| Other OpenAI-compatible servers | if the server reports it | if the server reports it |
+
+If the context size is not reported, enter it under *Context size*. If images are not reported, Aar goes by the
+model's name; an aar profile with `"supports_vision": true` switches them on.
+
 Your API keys are stored in Aar's settings and passed to the agent only as environment variables
 (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` or `GENERIC_API_KEY`). Aar Desktop never changes your
 aar configuration file.
