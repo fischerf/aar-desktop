@@ -545,7 +545,7 @@ fn origin(url: &str) -> Option<String> {
 }
 
 /// Local servers whose OpenAI model list leaves something out: llama.cpp and
-/// the Qwen4 engine (`/props`: size per slot, `modalities.vision`), LM Studio
+/// Tokenkessel (`/props`: size per slot, `modalities.vision`), LM Studio
 /// (`/api/v0/models`).
 fn ask_further(agent: &ureq::Agent, base_url: &str, model: &str, known: ServerFacts) -> ServerFacts {
     let mut facts = known;
@@ -847,7 +847,7 @@ mod tests {
     #[test]
     fn detects_whether_the_model_sees_images() {
         let vision = |routes, model: &str| detect_server("generic", &format!("{}/v1", fake_server(routes)), "", model).vision;
-        // llama.cpp says it in the list, the Qwen4 engine only in /props.
+        // llama.cpp says it in the list, Tokenkessel's Qwen4 backend only in /props.
         assert_eq!(
             vision(&[("/v1/models", r#"{"data":[{"id":"muse","architecture":{"input_modalities":["text","image"]}}]}"#)], "muse"),
             Some(true)
